@@ -1,38 +1,32 @@
 import SwiftUI
-#if os(iOS)
-import UIKit
-#endif
 
-/// Cross-platform time picker supporting configurable minute intervals (e.g. 5 minutes).
-/// Uses native `UIDatePicker` (`minuteInterval`) on iOS and discrete hour/minute pickers on macOS.
+/// Pure SwiftUI cross-platform time picker supporting configurable minute intervals (e.g. 5 minutes).
+/// Renders a native-looking compact time pill that expands inline to an hour/minute wheel (iOS)
+/// or discrete hour/minute pickers (macOS), avoiding UIKit `UIDatePicker` layout bugs inside `Form`.
 struct MinuteIntervalTimePicker: View {
     let title: String
     @Binding var selection: Date
     var minuteInterval: Int = 5
 
-    var body: some View {
-        HStack {
-            Text(title)
-                .foregroundStyle(.primary)
+    @State private var isExpanded = false
 
-            Spacer()
+    private static let displayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
 
-            #if os(iOS)
-            UIKitMinuteIntervalTimePicker(
-                selection: $selection,
-                minuteInterval: minuteInterval
-            )
-            .fixedSize()
-            #else
-            macOSPicker
-            #endif
-        }
+    private var step: Int {
+        max(1, min(30, minuteInterval))
     }
 
-    #if !os(iOS)
     private var minuteSteps: [Int] {
-        let step = max(1, min(30, minuteInterval))
-        return Array(stride(from: 0, to: 60, by: step))
+        Array(stride(from: 0, to: 60, by: step))
+    }
+
+    private var formattedTime: String {
+        Self.displayFormatter.string(from: selection)
     }
 
     private var hourBinding: Binding<Int> {
@@ -53,9 +47,8 @@ struct MinuteIntervalTimePicker: View {
         Binding(
             get: {
                 let raw = Calendar.current.component(.minute, from: selection)
-                let step = max(1, min(30, minuteInterval))
                 let snapped = (raw / step) * step
-                return min(59, max(0, snapped))
+                return min(60 - step, max(0, snapped))
             },
             set: { newMinute in
                 var comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: selection)
@@ -68,29 +61,89 @@ struct MinuteIntervalTimePicker: View {
         )
     }
 
-    private var macOSPicker: some View {
-        HStack(spacing: 4) {
-            Picker("Ora", selection: hourBinding) {
-                ForEach(0..<24, id: \.self) { hour in
-                    Text(String(format: "%02d", hour)).tag(hour)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 64)
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(title)
+                    .foregroundStyle(.primary)
 
-            Text(":")
-                .fontWeight(.semibold)
+                Spacer()
 
-            Picker("Minuti", selection: minuteBinding) {
-                ForEach(minuteSteps, id: \.self) { minute in
-                    Text(String(format: "%02d", minute)).tag(minute)
+                Button {
+                    Haptics.play(.selection)
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    Text(formattedTime)
+                        .font(.body.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(isExpanded ? Color.white : Color.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isExpanded ? Color.accentColor : Color.secondary.opacity(0.14))
+                        )
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title): \(formattedTime)")
+                .accessibilityHint(isExpanded ? "Tocca per chiudere il selettore orario" : "Tocca per modificare l'orario")
             }
-            .labelsHidden()
-            .frame(width: 64)
+
+            if isExpanded {
+                HStack(spacing: 0) {
+                    Picker("Ora", selection: hourBinding) {
+                        ForEach(0..<24, id: \.self) { hour in
+                            Text(String(format: "%02d", hour))
+                                .monospacedDigit()
+                                .tag(hour)
+                        }
+                    }
+                    .labelsHidden()
+                    #if os(iOS)
+                    .pickerStyle(.wheel)
+                    #endif
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+
+                    Text(":")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+
+                    Picker("Minuti", selection: minuteBinding) {
+                        ForEach(minuteSteps, id: \.self) { minute in
+                            Text(String(format: "%02d", minute))
+                                .monospacedDigit()
+                                .tag(minute)
+                        }
+                    }
+                    .labelsHidden()
+                    #if os(iOS)
+                    .pickerStyle(.wheel)
+                    #endif
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                }
+                #if os(iOS)
+                .frame(height: 150)
+                #endif
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
     }
-    #endif
+
+    /// Parses `"HH:mm"` or `"HH:mm:ss"` into a `Date` on the current day.
+    static func parseTimeString(_ value: String) -> Date? {
+        let parts = value.split(separator: ":").compactMap { Int($0) }
+        guard parts.count >= 2 else { return nil }
+        var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        comps.hour = max(0, min(23, parts[0]))
+        comps.minute = max(0, min(59, parts[1]))
+        comps.second = 0
+        return Calendar.current.date(from: comps)
+    }
 
     /// Rounds a date up to the next multiple of `interval` minutes (e.g. 20:17 -> 20:20 for 5-min step).
     static func roundedUp(_ date: Date, minuteInterval interval: Int = 5) -> Date {
@@ -108,54 +161,3 @@ struct MinuteIntervalTimePicker: View {
         return cal.date(byAdding: .minute, value: targetMinute, to: base) ?? date
     }
 }
-
-#if os(iOS)
-private struct UIKitMinuteIntervalTimePicker: UIViewRepresentable {
-    @Binding var selection: Date
-    let minuteInterval: Int
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(selection: $selection)
-    }
-
-    func makeUIView(context: Context) -> UIDatePicker {
-        let picker = UIDatePicker()
-        picker.datePickerMode = .time
-        picker.preferredDatePickerStyle = .compact
-        picker.minuteInterval = max(1, min(30, minuteInterval))
-        picker.locale = Locale(identifier: "it_IT")
-        picker.date = selection
-        picker.setContentHuggingPriority(.required, for: .horizontal)
-        picker.setContentCompressionResistancePriority(.required, for: .horizontal)
-        picker.addTarget(
-            context.coordinator,
-            action: #selector(Coordinator.dateChanged(_:)),
-            for: .valueChanged
-        )
-        return picker
-    }
-
-    func updateUIView(_ uiView: UIDatePicker, context: Context) {
-        context.coordinator.selection = $selection
-        let clampedInterval = max(1, min(30, minuteInterval))
-        if uiView.minuteInterval != clampedInterval {
-            uiView.minuteInterval = clampedInterval
-        }
-        if abs(uiView.date.timeIntervalSince(selection)) >= 1 {
-            uiView.date = selection
-        }
-    }
-
-    final class Coordinator: NSObject {
-        var selection: Binding<Date>
-
-        init(selection: Binding<Date>) {
-            self.selection = selection
-        }
-
-        @objc func dateChanged(_ sender: UIDatePicker) {
-            selection.wrappedValue = sender.date
-        }
-    }
-}
-#endif

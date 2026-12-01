@@ -47,8 +47,17 @@ struct AppointmentFormView: View {
         self.preselectedDate = preselectedDate
         self.preselectedTime = preselectedTime
         
-        let initialDate = preselectedDate ?? Date()
-        let initialTime = MinuteIntervalTimePicker.roundedUp(preselectedTime ?? Date(), minuteInterval: 5)
+        let initialDate: Date
+        let initialTime: Date
+        if let appointment {
+            initialDate = Self.dateFormatter.date(from: appointment.date) ?? preselectedDate ?? Date()
+            initialTime = MinuteIntervalTimePicker.parseTimeString(appointment.startTime)
+                ?? Self.timeFormatter.date(from: appointment.startTime)
+                ?? MinuteIntervalTimePicker.roundedUp(Date(), minuteInterval: 5)
+        } else {
+            initialDate = preselectedDate ?? Date()
+            initialTime = MinuteIntervalTimePicker.roundedUp(preselectedTime ?? Date(), minuteInterval: 5)
+        }
         _date = State(initialValue: initialDate)
         _startTime = State(initialValue: initialTime)
     }
@@ -461,9 +470,10 @@ struct AppointmentFormView: View {
         // Populate form if editing
         if let appointment {
             let df = Self.dateFormatter
-            let timeF = Self.timeFormatter
             if let d = df.date(from: appointment.date) { date = d }
-            if let t = timeF.date(from: appointment.startTime) { startTime = t }
+            if let t = MinuteIntervalTimePicker.parseTimeString(appointment.startTime) ?? Self.timeFormatter.date(from: appointment.startTime) {
+                startTime = t
+            }
             selectedClientId = appointment.clientId
             selectedSalonId = appointment.salonId
             selectedStaffMemberId = appointment.staffMemberId ?? appointment.staffMember?.id

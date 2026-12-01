@@ -412,7 +412,11 @@ struct AppointmentDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $showEditSheet) {
+        .sheet(isPresented: $showEditSheet, onDismiss: {
+            Task {
+                await loadAppointmentDetail()
+            }
+        }) {
             AppointmentFormView(viewModel: viewModel, appointment: appointment)
         }
         .confirmationDialog(
