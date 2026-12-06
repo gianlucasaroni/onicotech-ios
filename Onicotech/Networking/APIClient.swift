@@ -61,21 +61,9 @@ final class APIClient {
     static let shared = APIClient()
     
     // MARK: - Change this to your backend URL
-    //static let baseServerURL = "http://192.168.1.166:8282/api/v1"
-    static let baseServerURL = "https://dokploy-1.tail74c1a.ts.net/onicotech-api/api/v1"
-    //static let baseServerURL = "http://be-onicotech.casaperoni/api/v1"
+    static let baseServerURL = "https://onicotech.gslab.cc/onicotech-api/api/v1"
     
-    static var baseWebURL: String {
-        if let url = URL(string: baseServerURL), let host = url.host {
-            let scheme = url.scheme ?? "http"
-            if host.contains("casaperoni") {
-                return "\(scheme)://onicotech.casaperoni"
-            } else if host == "127.0.0.1" || host.starts(with: "192.168.") || host == "localhost" {
-                return "\(scheme)://\(host):4200"
-            }
-        }
-        return "https://onicotech.it"
-    }
+    static var baseWebURL = "https://onicotech.gslab.cc"
     
     private var isRefreshing = false
     
