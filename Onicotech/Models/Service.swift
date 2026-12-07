@@ -10,8 +10,7 @@ struct Service: Codable, Identifiable {
     var showInOnlineBooking: Bool?
 
     var formattedPrice: String {
-        let value = Double(price) / 100.0
-        return String(format: "€%.2f", value)
+        CurrencyFormatting.euros(fromCents: price)
     }
 
     var formattedDuration: String {

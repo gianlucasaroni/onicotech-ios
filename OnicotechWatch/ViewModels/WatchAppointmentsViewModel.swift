@@ -90,17 +90,24 @@ final class WatchAppointmentsViewModel: ObservableObject {
         }
     }
     
+    private static let appointmentDateTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        return formatter
+    }()
+    
+    private var completingIds: Set<UUID> = []
+    
     private func updateWidgetSchedule(with appointments: [WatchAppointment]) {
         let now = Date()
-        let aptFormatter = DateFormatter()
-        aptFormatter.dateFormat = "yyyy-MM-dd HH:mm"
-        aptFormatter.locale = Locale(identifier: "en_US_POSIX")
         
         let upcoming = appointments
             .filter { !$0.isCompleted && !$0.isCancelled }
             .compactMap { apt -> Date? in
                 let dateString = "\(apt.date) \(apt.startTime)"
-                return aptFormatter.date(from: dateString)
+                return Self.appointmentDateTimeFormatter.date(from: dateString)
             }
             .filter { $0 > now }
             .sorted()
@@ -118,11 +125,36 @@ final class WatchAppointmentsViewModel: ObservableObject {
     }
     
     func markCompleted(id: UUID) {
-        if let index = appointments.firstIndex(where: { $0.id == id }) {
-            appointments[index].status = "completed"
-            #if canImport(WatchKit)
-            WKInterfaceDevice.current().play(.success)
-            #endif
+        guard !completingIds.contains(id),
+              let index = appointments.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        
+        let original = appointments[index]
+        completingIds.insert(id)
+        errorMessage = nil
+        
+        // Optimistic UI update
+        appointments[index].status = "completed"
+        
+        Task {
+            defer { completingIds.remove(id) }
+            do {
+                try await WatchAPIClient.shared.markAppointmentCompleted(original)
+                updateWidgetSchedule(with: appointments)
+                #if canImport(WatchKit)
+                WKInterfaceDevice.current().play(.success)
+                #endif
+            } catch {
+                // Rollback optimistic update on failure
+                if let currentIdx = appointments.firstIndex(where: { $0.id == id }) {
+                    appointments[currentIdx].status = original.status
+                }
+                errorMessage = error.localizedDescription
+                #if canImport(WatchKit)
+                WKInterfaceDevice.current().play(.failure)
+                #endif
+            }
         }
     }
 }

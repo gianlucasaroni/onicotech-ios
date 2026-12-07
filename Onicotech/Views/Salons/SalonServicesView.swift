@@ -10,6 +10,8 @@ struct SalonServicesView: View {
     @State private var isLoading = true
     @State private var isSaving = false
     @State private var showSavedAlert = false
+    @State private var loadErrorMessage: String? = nil
+    @State private var showLoadError = false
     
     struct ServiceSalonConfig {
         var active: Bool
@@ -110,7 +112,20 @@ struct SalonServicesView: View {
         .alert("Listino Aggiornato", isPresented: $showSavedAlert) {
             Button("OK", role: .cancel) { dismiss() }
         } message: {
-            Text("I prezzi e i servizi per la sede '\(salon.name)' sono stati salvati con successo.")
+            Text("I prezzi e i servizi per la sede \"\(salon.name)\" sono stati salvati con successo.")
+        }
+        .alert("Errore", isPresented: $viewModel.showError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(viewModel.errorMessage ?? "Impossibile salvare il listino.")
+        }
+        .alert("Errore Caricamento", isPresented: $showLoadError) {
+            Button("Riprova") {
+                Task { await loadData() }
+            }
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(loadErrorMessage ?? "Impossibile caricare il listino della sede.")
         }
         .task {
             await loadData()
@@ -132,7 +147,7 @@ struct SalonServicesView: View {
             for s in services {
                 guard let sid = s.id else { continue }
                 if let found = salonServiceItems.first(where: { $0.serviceId == sid }) {
-                    let priceStr = found.priceOverride != nil ? String(format: "%.2f", Double(found.priceOverride!) / 100.0) : ""
+                    let priceStr = found.priceOverride != nil ? CurrencyFormatting.editableInput(fromCents: found.priceOverride!) : ""
                     configs[sid] = ServiceSalonConfig(active: found.active, priceText: priceStr)
                 } else {
                     configs[sid] = ServiceSalonConfig(active: true, priceText: "")
@@ -140,7 +155,8 @@ struct SalonServicesView: View {
             }
             self.serviceSelections = configs
         } catch {
-            print("Error loading salon services: \(error)")
+            loadErrorMessage = error.localizedDescription
+            showLoadError = true
         }
         isLoading = false
     }
@@ -154,9 +170,8 @@ struct SalonServicesView: View {
             let cfg = serviceSelections[sid] ?? ServiceSalonConfig(active: true, priceText: "")
             
             var overrideCents: Int? = nil
-            let cleaned = cfg.priceText.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-            if let val = Double(cleaned), val > 0 {
-                overrideCents = Int(val * 100)
+            if let cents = CurrencyFormatting.cents(from: cfg.priceText), cents > 0 {
+                overrideCents = cents
             }
             
             items.append(SalonServiceItem(

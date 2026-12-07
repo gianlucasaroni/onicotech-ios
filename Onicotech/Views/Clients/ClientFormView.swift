@@ -6,6 +6,7 @@ struct ClientFormView: View {
     var viewModel: ClientViewModel
     
     var client: Client?
+    var onClientCreated: ((Client) -> Void)? = nil
     
     @State private var firstName = ""
     @State private var lastName = ""
@@ -66,7 +67,26 @@ struct ClientFormView: View {
     
     private var isEditing: Bool { client != nil }
     
+    private var isBirthdayValid: Bool {
+        let hasDay = birthDay != nil
+        let hasMonth = birthMonth != nil
+        if hasDay != hasMonth { return false }
+        let trimmedYear = birthYearText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedYear.isEmpty {
+            let currentYear = Calendar.current.component(.year, from: Date())
+            guard let y = Int(trimmedYear), y >= 1900, y <= currentYear else { return false }
+        }
+        return true
+    }
+    
+    private var isValid: Bool {
+        !firstName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !lastName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        isBirthdayValid
+    }
+    
     var body: some View {
+        @Bindable var viewModel = viewModel
         NavigationStack {
             Form {
                 Section("Informazioni") {
@@ -247,7 +267,7 @@ struct ClientFormView: View {
                     Button(isEditing ? "Salva" : "Crea") {
                         Task { await save() }
                     }
-                    .disabled(firstName.isEmpty || lastName.isEmpty || isSaving)
+                    .disabled(!isValid || isSaving)
                 }
             }
             .onAppear {
@@ -278,6 +298,11 @@ struct ClientFormView: View {
                         print("Failed to load promotions: \(error)")
                     }
                 }
+            }
+            .alert("Errore", isPresented: $viewModel.showError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(viewModel.errorMessage ?? "Impossibile salvare il cliente.")
             }
             .interactiveDismissDisabled(isSaving)
         }
@@ -332,6 +357,9 @@ struct ClientFormView: View {
             success = await viewModel.updateClient(id: id, newClient)
         } else {
             success = await viewModel.createClient(newClient)
+            if success, let created = viewModel.clients.last {
+                onClientCreated?(created)
+            }
         }
         
         isSaving = false

@@ -15,6 +15,7 @@ struct PromotionFormView: View {
     @State private var startDate = Date()
     @State private var hasEndDate = false
     @State private var endDate = Date().addingTimeInterval(86400 * 30) // +30 days
+    @State private var isSaving = false
     
     // Client selection
     @State private var clientViewModel = ClientViewModel()
@@ -22,16 +23,35 @@ struct PromotionFormView: View {
     
     var isEditing: Bool { promotionToEdit != nil }
     
+    private var hasDateRangeError: Bool {
+        hasStartDate && hasEndDate && Calendar.current.startOfDay(for: endDate) < Calendar.current.startOfDay(for: startDate)
+    }
+    
+    private var isValid: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        discountPercent >= 1 &&
+        !hasDateRangeError
+    }
+    
     var body: some View {
         NavigationStack {
             Form {
                 Section("Dettagli") {
-                    TextField("Nome Promozione", text: $name)
+                    TextField("Nome Promozione *", text: $name)
                     TextField("Descrizione (opzionale)", text: $description)
                     
-                    VStack(alignment: .leading) {
-                        Text("Sconto: \(Int(discountPercent))%")
-                        Slider(value: $discountPercent, in: 0...100, step: 1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Sconto")
+                            Spacer()
+                            Text("\(Int(discountPercent))%")
+                                .font(.headline)
+                                .foregroundStyle(Color.accentColor)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $discountPercent, in: 1...100, step: 1)
+                            .accessibilityLabel("Percentuale di sconto")
+                            .accessibilityValue("\(Int(discountPercent)) percento")
                     }
                     
                     Toggle("Attiva", isOn: $active)
@@ -58,33 +78,41 @@ struct PromotionFormView: View {
                     if hasEndDate {
                         DatePicker("Fine", selection: $endDate, displayedComponents: [.date])
                     }
+                    
+                    if hasDateRangeError {
+                        Label("La data di fine deve essere uguale o successiva alla data di inizio.", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
                 }
                 
-                Section("Applica ai Clienti") {
+                Section("Applica alle Clienti (\(selectedClients.count))") {
                     if clientViewModel.isLoading && clientViewModel.clients.isEmpty {
                         ProgressView()
                     } else if clientViewModel.clients.isEmpty {
-                        Text("Nessun cliente disponibile")
+                        Text("Nessuna cliente disponibile")
                             .foregroundStyle(.secondary)
                     } else {
-                        List(clientViewModel.clients) { client in
-                            Button {
-                                Haptics.play(.selection)
-                                if selectedClients.contains(client.id ?? UUID()) {
-                                    selectedClients.remove(client.id ?? UUID())
-                                } else {
-                                    selectedClients.insert(client.id ?? UUID())
-                                }
-                            } label: {
-                                HStack {
-                                    Text("\(client.firstName) \(client.lastName)")
-                                        .foregroundStyle(.primary)
-                                    Spacer()
-                                    if selectedClients.contains(client.id ?? UUID()) {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(.blue)
+                        ForEach(clientViewModel.clients) { client in
+                            if let clientId = client.id {
+                                Button {
+                                    Haptics.play(.selection)
+                                    if selectedClients.contains(clientId) {
+                                        selectedClients.remove(clientId)
+                                    } else {
+                                        selectedClients.insert(clientId)
                                     }
+                                } label: {
+                                    HStack {
+                                        Text(client.fullName)
+                                            .foregroundStyle(.primary)
+                                        Spacer()
+                                        Image(systemName: selectedClients.contains(clientId) ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(selectedClients.contains(clientId) ? Color.accentColor : .secondary)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -99,19 +127,29 @@ struct PromotionFormView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Annulla") { dismiss() }
+                        .disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Salva") {
-                        save()
+                    if isSaving {
+                        ProgressView()
+                    } else {
+                        Button(isEditing ? "Salva" : "Crea") {
+                            Task { await save() }
+                        }
+                        .disabled(!isValid)
                     }
-                    .disabled(name.isEmpty)
                 }
+            }
+            .alert("Errore", isPresented: $viewModel.showError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(viewModel.errorMessage ?? "Impossibile salvare la promozione.")
             }
             .onAppear {
                 if let promo = promotionToEdit {
                     name = promo.name
                     description = promo.description ?? ""
-                    discountPercent = promo.discountPercent
+                    discountPercent = max(1, min(100, promo.discountPercent))
                     active = promo.active
                     if let start = promo.startDate {
                         hasStartDate = true
@@ -129,17 +167,25 @@ struct PromotionFormView: View {
                     selectedSalonId = salonManager.selectedSalonId ?? salonManager.defaultSalon?.id
                 }
             }
+            .interactiveDismissDisabled(isSaving)
         }
     }
     
-    private func save() {
+    private func save() async {
+        guard isValid, !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
+        
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDesc = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        
         let newPromo = Promotion(
             id: promotionToEdit?.id ?? UUID(),
-            userId: UUID(), // Placeholder, backend sets this
+            userId: UUID(), // Backend overrides with authenticated user
             salonId: selectedSalonId,
-            name: name,
-            description: description.isEmpty ? nil : description,
-            discountPercent: discountPercent,
+            name: trimmedName,
+            description: trimmedDesc.isEmpty ? nil : trimmedDesc,
+            discountPercent: max(1, min(100, discountPercent)),
             startDate: hasStartDate ? startDate : nil,
             endDate: hasEndDate ? endDate : nil,
             active: active,
@@ -148,18 +194,16 @@ struct PromotionFormView: View {
             updatedAt: Date()
         )
         
-        Task {
-            let success: Bool
-            if isEditing {
-                success = await viewModel.updatePromotion(id: newPromo.id, newPromo)
-            } else {
-                success = await viewModel.createPromotion(newPromo)
-            }
-            
-            if success {
-                Haptics.play(.success)
-                dismiss()
-            }
+        let success: Bool
+        if isEditing {
+            success = await viewModel.updatePromotion(id: newPromo.id, newPromo)
+        } else {
+            success = await viewModel.createPromotion(newPromo)
+        }
+        
+        if success {
+            Haptics.play(.success)
+            dismiss()
         }
     }
 }

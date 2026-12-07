@@ -3,15 +3,17 @@ import SwiftUI
 struct PromotionListView: View {
     @EnvironmentObject var salonManager: SalonManager
     @Environment(\.commandPaletteState) private var commandPaletteState
+    @Environment(\.navigationRouter) private var router
     @StateObject private var viewModel = PromotionViewModel()
     @State private var showingAddSheet = false
+    @State private var promotionToEdit: Promotion?
     @State private var showingDeleteAlert = false
     @State private var promoToDelete: Promotion?
     
     var body: some View {
         Group {
             if viewModel.isLoading && viewModel.promotions.isEmpty {
-                ProgressView()
+                ProgressView("Caricamento promozioni...")
             } else if viewModel.promotions.isEmpty {
                 ContentUnavailableView(
                     "Nessuna promozione",
@@ -21,12 +23,32 @@ struct PromotionListView: View {
             } else {
                 List {
                     ForEach(viewModel.promotions) { promo in
-                        NavigationLink {
-                            PromotionFormView(viewModel: viewModel, promotionToEdit: promo)
+                        Button {
+                            Haptics.play(.light)
+                            promotionToEdit = promo
                         } label: {
                             PromotionRowView(promotion: promo)
+                                .contentShape(Rectangle())
                         }
-                        .swipeActions(edge: .trailing) {
+                        .buttonStyle(.plain)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                Haptics.play(.warning)
+                                promoToDelete = promo
+                                showingDeleteAlert = true
+                            } label: {
+                                Label("Elimina", systemImage: "trash")
+                            }
+                        }
+                        .contextMenu {
+                            Button {
+                                promotionToEdit = promo
+                            } label: {
+                                Label("Modifica Promozione", systemImage: "pencil")
+                            }
+                            
+                            Divider()
+                            
                             Button(role: .destructive) {
                                 promoToDelete = promo
                                 showingDeleteAlert = true
@@ -65,6 +87,9 @@ struct PromotionListView: View {
         .sheet(isPresented: $showingAddSheet) {
             PromotionFormView(viewModel: viewModel)
         }
+        .sheet(item: $promotionToEdit) { promo in
+            PromotionFormView(viewModel: viewModel, promotionToEdit: promo)
+        }
         .alert("Elimina Promozione", isPresented: $showingDeleteAlert) {
             Button("Annulla", role: .cancel) { }
             Button("Elimina", role: .destructive) {
@@ -77,21 +102,24 @@ struct PromotionListView: View {
             }
         } message: {
             if let promo = promoToDelete {
-                Text("Sei sicuro di voler eliminare '\(promo.name)'? Questa azione non può essere annullata.")
+                Text("Vuoi eliminare definitivamente \"\(promo.name)\"? Questa azione non può essere annullata.")
             }
+        }
+        .alert("Errore", isPresented: $viewModel.showError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(viewModel.errorMessage ?? "Si è verificato un errore imprevisto.")
         }
         .onChange(of: salonManager.selectedSalon) { _, _ in
             Task { await viewModel.loadPromotions(salonId: salonManager.selectedSalonId) }
         }
+        .onChange(of: router?.refreshTick ?? 0) { _, _ in
+            Task { await viewModel.loadPromotions(salonId: salonManager.selectedSalonId) }
+        }
         .task {
             await viewModel.loadPromotions(salonId: salonManager.selectedSalonId)
-            configureCommandPalette()
+            commandPaletteState?.updatePromotions(viewModel.promotions)
         }
-    }
-    
-    private func configureCommandPalette() {
-        commandPaletteState?.setSalonManager(salonManager)
-        commandPaletteState?.updatePromotions(viewModel.promotions)
     }
 }
 
@@ -103,16 +131,18 @@ struct PromotionRowView: View {
             HStack {
                 Text(promotion.name)
                     .font(.headline)
+                    .foregroundStyle(.primary)
                 if let salon = promotion.salon {
                     SalonBadge(name: salon.name, isDefault: salon.isDefault)
                 }
                 Spacer()
                 if !promotion.active {
                     Text("INATTIVA")
-                        .font(.caption)
-                        .padding(4)
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
                         .background(Color.gray.opacity(0.2))
-                        .cornerRadius(4)
+                        .clipShape(Capsule())
                 }
                 Text(String(format: "-%.0f%%", promotion.discountPercent))
                     .font(.headline)
@@ -128,15 +158,16 @@ struct PromotionRowView: View {
             
             HStack {
                 if let start = promotion.startDate {
-                    Text("Dal: \(start.formatted(date: .numeric, time: .omitted))")
+                    Text("Dal: \(DateFormatting.italianDate(from: start))")
                 }
                 if let end = promotion.endDate {
-                    Text("Al: \(end.formatted(date: .numeric, time: .omitted))")
+                    Text("Al: \(DateFormatting.italianDate(from: end))")
                 }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
         }
+        .padding(.vertical, 2)
         .opacity(promotion.active ? 1.0 : 0.6)
     }
 }

@@ -6,6 +6,11 @@ struct WatchAppointment: Identifiable, Codable, Hashable {
     let date: String           // "YYYY-MM-DD"
     let startTime: String      // "HH:MM"
     let endTime: String?       // "HH:MM"
+    let clientId: UUID?
+    let salonId: UUID?
+    let staffMemberId: UUID?
+    let promotionId: UUID?
+    let serviceIds: [UUID]
     let clientName: String
     let clientPhone: String?
     let serviceName: String
@@ -13,6 +18,42 @@ struct WatchAppointment: Identifiable, Codable, Hashable {
     let notes: String?
     let allergies: String?
     var status: String         // "scheduled", "pending", "completed", "cancelled"
+    
+    init(
+        id: UUID,
+        date: String,
+        startTime: String,
+        endTime: String?,
+        clientId: UUID? = nil,
+        salonId: UUID? = nil,
+        staffMemberId: UUID? = nil,
+        promotionId: UUID? = nil,
+        serviceIds: [UUID] = [],
+        clientName: String,
+        clientPhone: String?,
+        serviceName: String,
+        priceCents: Int?,
+        notes: String?,
+        allergies: String?,
+        status: String
+    ) {
+        self.id = id
+        self.date = date
+        self.startTime = startTime
+        self.endTime = endTime
+        self.clientId = clientId
+        self.salonId = salonId
+        self.staffMemberId = staffMemberId
+        self.promotionId = promotionId
+        self.serviceIds = serviceIds
+        self.clientName = clientName
+        self.clientPhone = clientPhone
+        self.serviceName = serviceName
+        self.priceCents = priceCents
+        self.notes = notes
+        self.allergies = allergies
+        self.status = status
+    }
     
     var isCompleted: Bool {
         status == "completed"

@@ -4,6 +4,7 @@ struct ProductListView: View {
     @StateObject private var viewModel = ProductViewModel()
     @EnvironmentObject var salonManager: SalonManager
     @Environment(\.commandPaletteState) private var commandPaletteState
+    @Environment(\.navigationRouter) private var router
     
     @State private var selectedTab = 0 // 0: Catalogo & Giacenze, 1: Vendite al Banco
     @State private var showingAddProductSheet = false
@@ -54,7 +55,14 @@ struct ProductListView: View {
             }
         }
         .navigationTitle("Prodotti & Magazzino")
+        .searchable(text: $viewModel.searchText, prompt: "Cerca per nome, marca o barcode...")
         .toolbar {
+            ToolbarItem(placement: .automatic) {
+                SalonPickerMenu {
+                    Haptics.play(.selection)
+                    Task { await loadData() }
+                }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if selectedTab == 0 {
                     Button {
@@ -63,6 +71,7 @@ struct ProductListView: View {
                     } label: {
                         Label("Nuovo Prodotto", systemImage: "plus")
                     }
+                    .accessibilityLabel("Nuovo prodotto")
                 } else {
                     Button {
                         Haptics.play(.light)
@@ -70,6 +79,7 @@ struct ProductListView: View {
                     } label: {
                         Label("Nuova Vendita", systemImage: "cart.badge.plus")
                     }
+                    .accessibilityLabel("Nuova vendita al banco")
                 }
             }
         }
@@ -107,9 +117,9 @@ struct ProductListView: View {
                 Text("Vuoi davvero eliminare \"\(p.name)\"? L'operazione rimuoverà anche lo storico delle giacenze.")
             }
         }
-        .alert("Annullare la vendita?", isPresented: $showingDeleteSaleAlert) {
+        .alert("Stornare la vendita?", isPresented: $showingDeleteSaleAlert) {
             Button("Annulla", role: .cancel) { }
-            Button("Annulla Vendita", role: .destructive) {
+            Button("Storna Vendita", role: .destructive) {
                 if let s = saleToDelete {
                     Task {
                         let ok = await viewModel.deleteSale(id: s.id, salonId: activeSalonId)
@@ -122,8 +132,27 @@ struct ProductListView: View {
                 Text("Vuoi stornare la vendita di \(s.formattedTotalPrice)? La giacenza dei prodotti verrà ripristinata in magazzino.")
             }
         }
+        .alert("Errore", isPresented: $viewModel.showError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(viewModel.errorMessage ?? "Si è verificato un errore imprevisto.")
+        }
         .task(id: activeSalonId) {
+            if let pending = router?.pendingProductSearch, !pending.isEmpty {
+                viewModel.searchText = pending
+                router?.pendingProductSearch = nil
+            }
             await loadData()
+        }
+        .onChange(of: router?.refreshTick ?? 0) { _, _ in
+            Task { await loadData() }
+        }
+        .onChange(of: router?.pendingProductSearch) { _, newValue in
+            if let pending = newValue, !pending.isEmpty {
+                selectedTab = 0
+                viewModel.searchText = pending
+                router?.pendingProductSearch = nil
+            }
         }
         .refreshable {
             Haptics.play(.light)
@@ -159,57 +188,88 @@ struct ProductListView: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
             
-            // Search & Category Filter
+            // Category Filter
             categoryFilterScroll
             
-            if viewModel.isLoading && viewModel.products.isEmpty {
-                ProgressView("Caricamento catalogo...")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if viewModel.filteredProducts.isEmpty {
-                ContentUnavailableView(
-                    "Nessun prodotto trovato",
-                    systemImage: "tray",
-                    description: Text("Aggiungi nuovi prodotti toccando + o modifica i filtri di ricerca.")
-                )
-            } else {
-                List {
-                    ForEach(viewModel.filteredProducts) { product in
-                        ProductRowView(
-                            product: product,
-                            activeSalonId: activeSalonId,
-                            onEdit: {
-                                productToEdit = product
-                            },
-                            onAdjustStock: {
-                                productForStockAdjust = product
-                            }
-                        )
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                productToDelete = product
-                                showingDeleteProductAlert = true
-                            } label: {
-                                Label("Elimina", systemImage: "trash")
-                            }
-                            
-                            Button {
-                                productToEdit = product
-                            } label: {
-                                Label("Modifica", systemImage: "pencil")
-                            }
-                            .tint(.blue)
+            List {
+                ForEach(viewModel.filteredProducts) { product in
+                    ProductRowView(
+                        product: product,
+                        activeSalonId: activeSalonId,
+                        onEdit: {
+                            productToEdit = product
+                        },
+                        onAdjustStock: {
+                            productForStockAdjust = product
                         }
-                        .swipeActions(edge: .leading) {
-                            Button {
-                                productForStockAdjust = product
-                            } label: {
-                                Label("Giacenza", systemImage: "slider.horizontal.2.square")
-                            }
-                            .tint(.orange)
+                    )
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            productToDelete = product
+                            showingDeleteProductAlert = true
+                        } label: {
+                            Label("Elimina", systemImage: "trash")
+                        }
+                        
+                        Button {
+                            productToEdit = product
+                        } label: {
+                            Label("Modifica", systemImage: "pencil")
+                        }
+                        .tint(.blue)
+                    }
+                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                        Button {
+                            productForStockAdjust = product
+                        } label: {
+                            Label("Giacenza", systemImage: "slider.horizontal.2.square")
+                        }
+                        .tint(.orange)
+                    }
+                    .contextMenu {
+                        Button {
+                            productToEdit = product
+                        } label: {
+                            Label("Modifica Prodotto", systemImage: "pencil")
+                        }
+                        
+                        Button {
+                            productForStockAdjust = product
+                        } label: {
+                            Label("Aggiorna Giacenza", systemImage: "slider.horizontal.2.square")
+                        }
+                        
+                        Divider()
+                        
+                        Button(role: .destructive) {
+                            productToDelete = product
+                            showingDeleteProductAlert = true
+                        } label: {
+                            Label("Elimina Prodotto", systemImage: "trash")
                         }
                     }
                 }
-                .searchable(text: $viewModel.searchText, prompt: "Cerca per nome, marca o barcode...")
+            }
+            .overlay {
+                if viewModel.isLoading && viewModel.products.isEmpty {
+                    ProgressView("Caricamento catalogo...")
+                } else if viewModel.products.isEmpty {
+                    ContentUnavailableView(
+                        "Nessun prodotto",
+                        systemImage: "tray",
+                        description: Text("Aggiungi nuovi prodotti toccando +")
+                    )
+                } else if viewModel.filteredProducts.isEmpty {
+                    if !viewModel.searchText.isEmpty {
+                        ContentUnavailableView.search(text: viewModel.searchText)
+                    } else {
+                        ContentUnavailableView(
+                            "Nessun prodotto trovato",
+                            systemImage: "tray",
+                            description: Text("Nessun prodotto corrisponde alla categoria selezionata.")
+                        )
+                    }
+                }
             }
         }
     }
@@ -238,28 +298,36 @@ struct ProductListView: View {
             .padding()
             .background(Color.secondary.opacity(0.08))
             
-            if viewModel.isLoading && viewModel.sales.isEmpty {
-                ProgressView("Caricamento vendite...")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if viewModel.sales.isEmpty {
-                ContentUnavailableView(
-                    "Nessuna vendita registrata",
-                    systemImage: "cart",
-                    description: Text("Registra una vendita rapida al banco toccando 'Vendi al Banco'.")
-                )
-            } else {
-                List {
-                    ForEach(viewModel.sales) { sale in
-                        ProductSaleRowView(sale: sale)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    saleToDelete = sale
-                                    showingDeleteSaleAlert = true
-                                } label: {
-                                    Label("Storna", systemImage: "arrow.uturn.backward")
-                                }
+            List {
+                ForEach(viewModel.sales) { sale in
+                    ProductSaleRowView(sale: sale)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                saleToDelete = sale
+                                showingDeleteSaleAlert = true
+                            } label: {
+                                Label("Storna", systemImage: "arrow.uturn.backward")
                             }
-                    }
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                saleToDelete = sale
+                                showingDeleteSaleAlert = true
+                            } label: {
+                                Label("Storna Vendita", systemImage: "arrow.uturn.backward")
+                            }
+                        }
+                }
+            }
+            .overlay {
+                if viewModel.isLoading && viewModel.sales.isEmpty {
+                    ProgressView("Caricamento vendite...")
+                } else if viewModel.sales.isEmpty {
+                    ContentUnavailableView(
+                        "Nessuna vendita registrata",
+                        systemImage: "cart",
+                        description: Text("Registra una vendita rapida al banco toccando \"Vendi al Banco\".")
+                    )
                 }
             }
         }
@@ -289,12 +357,14 @@ struct ProductListView: View {
             Text(title)
                 .font(.caption.weight(isSelected ? .bold : .regular))
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.vertical, 8)
+                .frame(minHeight: 36)
                 .background(isSelected ? Color.accentColor : Color.secondary.opacity(0.12))
                 .foregroundStyle(isSelected ? .white : .primary)
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
     
     private func kpiCard(title: String, value: String, icon: String, color: Color) -> some View {
@@ -302,6 +372,7 @@ struct ProductListView: View {
             Image(systemName: icon)
                 .foregroundStyle(color)
                 .font(.title3)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption2)
@@ -316,36 +387,14 @@ struct ProductListView: View {
         .padding(.vertical, 8)
         .background(Color.secondary.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title): \(value)")
     }
     
     private func loadData() async {
         await viewModel.loadProducts(salonId: activeSalonId)
         await viewModel.loadSales(salonId: activeSalonId)
-        configureCommandPalette()
-    }
-    
-    private func configureCommandPalette() {
-        commandPaletteState?.setSalonManager(salonManager)
         commandPaletteState?.updateProducts(viewModel.products)
-        
-        commandPaletteState?.onNewProduct = {
-            showingAddProductSheet = true
-        }
-        
-        commandPaletteState?.onNewSale = {
-            showingSaleSheet = true
-        }
-        
-        commandPaletteState?.onNavigateProducts = { newSale, newProduct, search in
-            if newSale {
-                showingSaleSheet = true
-            } else if newProduct {
-                showingAddProductSheet = true
-            }
-            if let search = search {
-                viewModel.searchText = search
-            }
-        }
     }
 }
 
@@ -366,52 +415,59 @@ struct ProductRowView: View {
     
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(product.name)
-                        .font(.body.weight(.semibold))
-                    if !product.active {
-                        Text("Inattivo")
-                            .font(.caption2)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.2))
-                            .clipShape(Capsule())
+            Button(action: onEdit) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(product.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        if !product.active {
+                            Text("Inattivo")
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.2))
+                                .clipShape(Capsule())
+                        }
                     }
-                }
-                
-                HStack(spacing: 8) {
-                    Text(product.category)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     
-                    if let brand = product.brand, !brand.isEmpty {
-                        Text("• \(brand)")
+                    HStack(spacing: 8) {
+                        Text(product.category)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        
+                        if let brand = product.brand, !brand.isEmpty {
+                            Text("• \(brand)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                }
-                
-                HStack(spacing: 8) {
-                    Text(product.formattedPrice)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
                     
-                    if let margin = product.marginPercent {
-                        Text(String(format: "Margine %.0f%%", margin))
-                            .font(.caption2)
-                            .foregroundStyle(margin > 40 ? .green : .blue)
+                    HStack(spacing: 8) {
+                        Text(product.formattedPrice)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                        
+                        if let margin = product.marginPercent {
+                            Text(String(format: "Margine %.0f%%", margin))
+                                .font(.caption2)
+                                .foregroundStyle(margin > 40 ? .green : .blue)
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            
-            Spacer()
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(product.name), \(product.formattedPrice), \(stockCount) pezzi disponibili")
+            .accessibilityHint("Tocca per modificare il prodotto")
             
             // Stock badge & quick button
             Button(action: onAdjustStock) {
                 VStack(spacing: 2) {
                     Text("\(stockCount)")
                         .font(.headline.weight(.bold))
+                        .monospacedDigit()
                     Text("pz")
                         .font(.caption2)
                 }
@@ -426,12 +482,10 @@ struct ProductRowView: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Giacenza \(stockCount) pezzi\(isLowStock ? ", sottoscorta" : "")")
+            .accessibilityHint("Tocca per aggiornare la giacenza")
         }
         .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            onEdit()
-        }
     }
 }
 
@@ -456,7 +510,7 @@ struct ProductSaleRowView: View {
                             .clipShape(Capsule())
                     }
                     
-                    Text("\(sale.salonName) • \(sale.date)")
+                    Text("\(sale.salonName) • \(DateFormatting.italianDate(from: sale.date))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

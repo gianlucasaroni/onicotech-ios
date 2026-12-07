@@ -2,12 +2,11 @@ import Foundation
 
 let productCategories = [
     "Oli Cuticole",
-    "Creme Mani & Corpo",
-    "Lime & Buffer",
-    "Trattamenti Rinforzanti",
-    "Kit Cura a Casa",
-    "Accessori",
-    "Altro"
+    "Creme & Lozioni Mani",
+    "Trattamenti & Rinforzanti",
+    "Lime, Buffer & Strumenti",
+    "Home Care & Kit Cura",
+    "Accessori & Altro"
 ]
 
 struct ProductStock: Codable, Identifiable, Hashable {

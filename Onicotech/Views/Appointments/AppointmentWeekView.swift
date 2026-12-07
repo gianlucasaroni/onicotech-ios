@@ -1,5 +1,10 @@
 import SwiftUI
 import Combine
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 enum WeekDensityMode: String, CaseIterable, Identifiable {
     case twoDays = "2gg"
@@ -25,12 +30,15 @@ struct AppointmentWeekView: View {
     @EnvironmentObject var salonManager: SalonManager
     
     var onAddAppointment: ((Date, Date) -> Void)? = nil
+    var onSelectAppointment: ((Appointment) -> Void)? = nil
+    var onCheckoutAppointment: ((Appointment) -> Void)? = nil
     
     @State private var selectedAppointment: Appointment?
     @State private var showingDeleteAlert = false
     @State private var appointmentToDelete: Appointment?
     
     @AppStorage("weekDensityMode") private var densityMode: WeekDensityMode = .twoDays
+    @AppStorage("hasDismissedCalendarSlotTip") private var hasDismissedSlotTip: Bool = false
     
     @State private var scrollOffsetX: CGFloat = 0
     @State private var timelineWidth: CGFloat = 390
@@ -40,6 +48,9 @@ struct AppointmentWeekView: View {
     @State private var scrolledWeekID: Date? = AppointmentWeekView.mondayOfWeek(containing: .now)
     @State private var miniStripWeekID: Date? = AppointmentWeekView.mondayOfWeek(containing: .now)
     @State private var lastScrollDrivenDate: Date? = nil
+    @State private var hasAutoScrolledVertically: Bool = false
+    @State private var pressedSlot: CalendarSlotTarget? = nil
+    @State private var hoveredSlot: CalendarSlotTarget? = nil
     
     private let weeksRadius: Int = 12 // 25 continuous weeks (175 days)
     private let hourHeight: CGFloat = 64.0
@@ -117,6 +128,12 @@ struct AppointmentWeekView: View {
                 .background(Color.systemBackgroundCompat)
                 .zIndex(9)
             
+            // First-time dismissible creation tip banner
+            if !hasDismissedSlotTip {
+                calendarTipBanner
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            
             Divider()
             
             // MARK: - 3. Time Grid Area
@@ -146,52 +163,62 @@ struct AppointmentWeekView: View {
                         Divider()
                         
                         // MARK: - Vertical Scrollable Timeline Body
-                        ScrollView([.vertical]) {
-                            HStack(alignment: .top, spacing: 0) {
-                                // Sticky Left Time Column (08:00 to 20:00)
-                                timeColumn
-                                    .frame(width: timeColWidth)
-                                    .background(Color.systemBackgroundCompat)
-                                
-                                // Vertical Separator
-                                verticalSeparator
-                                
-                                // Native Continuous Multi-Week Horizontal Timeline
-                                if densityMode == .fullWeek {
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        fullWeekPagesContent(colWidth: colWidth, pageWidth: availableWidth)
-                                            .scrollTargetLayout()
-                                    }
-                                    .scrollTargetBehavior(.paging)
-                                    .scrollPosition(id: $scrolledWeekID, anchor: .leading)
-                                    .frame(width: availableWidth)
-                                    .onScrollGeometryChange(for: CGFloat.self) { geo in
-                                        geo.contentOffset.x
-                                    } action: { _, newOffset in
-                                        scrollOffsetX = newOffset
-                                    }
-                                } else {
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        continuousDaysContent(colWidth: colWidth)
-                                            .scrollTargetLayout()
-                                    }
-                                    .scrollTargetBehavior(.viewAligned)
-                                    .scrollPosition(id: $scrolledDayID, anchor: .leading)
-                                    .frame(width: availableWidth)
-                                    .onScrollGeometryChange(for: CGFloat.self) { geo in
-                                        geo.contentOffset.x
-                                    } action: { _, newOffset in
-                                        scrollOffsetX = newOffset
+                        ScrollViewReader { verticalProxy in
+                            ScrollView([.vertical]) {
+                                HStack(alignment: .top, spacing: 0) {
+                                    // Sticky Left Time Column (08:00 to 20:00)
+                                    timeColumn
+                                        .frame(width: timeColWidth)
+                                        .background(Color.systemBackgroundCompat)
+                                    
+                                    // Vertical Separator
+                                    verticalSeparator
+                                    
+                                    // Native Continuous Multi-Week Horizontal Timeline
+                                    if densityMode == .fullWeek {
+                                        ScrollView(.horizontal, showsIndicators: false) {
+                                            fullWeekPagesContent(colWidth: colWidth, pageWidth: availableWidth)
+                                                .scrollTargetLayout()
+                                        }
+                                        .scrollTargetBehavior(.paging)
+                                        .scrollPosition(id: $scrolledWeekID, anchor: .leading)
+                                        .frame(width: availableWidth)
+                                        .onScrollGeometryChange(for: CGFloat.self) { geo in
+                                            geo.contentOffset.x
+                                        } action: { _, newOffset in
+                                            scrollOffsetX = newOffset
+                                        }
+                                    } else {
+                                        ScrollView(.horizontal, showsIndicators: false) {
+                                            continuousDaysContent(colWidth: colWidth)
+                                                .scrollTargetLayout()
+                                        }
+                                        .scrollTargetBehavior(.viewAligned)
+                                        .scrollPosition(id: $scrolledDayID, anchor: .leading)
+                                        .frame(width: availableWidth)
+                                        .onScrollGeometryChange(for: CGFloat.self) { geo in
+                                            geo.contentOffset.x
+                                        } action: { _, newOffset in
+                                            scrollOffsetX = newOffset
+                                        }
                                     }
                                 }
+                                .frame(width: totalWidth, alignment: .leading)
+                                .frame(minHeight: totalGridHeight)
                             }
-                            .frame(width: totalWidth, alignment: .leading)
-                            .frame(minHeight: totalGridHeight)
-                        }
-                        .refreshable {
-                            Haptics.play(.light)
-                            await viewModel.loadAppointments(salonId: salonManager.selectedSalonId)
-                            Haptics.play(.success)
+                            .refreshable {
+                                Haptics.play(.light)
+                                await viewModel.loadAppointments(salonId: salonManager.selectedSalonId)
+                                Haptics.play(.success)
+                            }
+                            .onAppear {
+                                guard !hasAutoScrolledVertically else { return }
+                                hasAutoScrolledVertically = true
+                                let targetHour = initialScrollTargetHour()
+                                DispatchQueue.main.async {
+                                    verticalProxy.scrollTo("hour-\(targetHour)", anchor: .top)
+                                }
+                            }
                         }
                     }
                 }
@@ -202,6 +229,7 @@ struct AppointmentWeekView: View {
                 }
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .onAppear {
             anchorMonday = Self.mondayOfWeek(containing: viewModel.selectedDate)
             syncScrollToSelectedDate(animated: false)
@@ -267,10 +295,11 @@ struct AppointmentWeekView: View {
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(.blue)
-                        .frame(width: 28, height: 28)
+                        .foregroundStyle(Color.accentColor)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Settimana precedente")
                 
                 Text(monthYearTitle)
@@ -286,10 +315,11 @@ struct AppointmentWeekView: View {
                 } label: {
                     Image(systemName: "chevron.right")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(.blue)
-                        .frame(width: 28, height: 28)
+                        .foregroundStyle(Color.accentColor)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Settimana successiva")
             }
             
@@ -336,7 +366,7 @@ struct AppointmentWeekView: View {
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.caption2.weight(.bold))
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
@@ -377,7 +407,7 @@ struct AppointmentWeekView: View {
                                     } label: {
                                         VStack(spacing: 2) {
                                             Text(dayLetter)
-                                                .font(.system(size: 10, weight: .bold))
+                                                .font(.caption2.weight(.bold))
                                                 .foregroundStyle(isToday ? Color.red : Color.secondary)
                                             
                                             ZStack {
@@ -387,19 +417,19 @@ struct AppointmentWeekView: View {
                                                         .frame(width: 22, height: 22)
                                                 } else if isSelected {
                                                     Circle()
-                                                        .fill(Color.blue.opacity(0.18))
+                                                        .fill(Color.accentColor.opacity(0.18))
                                                         .frame(width: 22, height: 22)
                                                 }
                                                 
                                                 Text("\(dayNum)")
-                                                    .font(.system(size: 12, weight: isToday || isSelected ? .bold : .medium))
-                                                    .foregroundStyle(isToday ? Color.white : (isSelected ? Color.blue : Color.primary))
+                                                    .font(.caption.weight(isToday || isSelected ? .bold : .medium))
+                                                    .foregroundStyle(isToday ? Color.white : (isSelected ? Color.accentColor : Color.primary))
                                             }
                                             .frame(height: 22)
                                             
                                             // Indicator dot
                                             Circle()
-                                                .fill(apptCount > 0 ? (isToday ? Color.red : Color.blue) : Color.clear)
+                                                .fill(apptCount > 0 ? (isToday ? Color.red : Color.accentColor) : Color.clear)
                                                 .frame(width: 4, height: 4)
                                         }
                                         .frame(maxWidth: .infinity)
@@ -435,10 +465,11 @@ struct AppointmentWeekView: View {
             VStack(spacing: 2) {
                 Spacer()
                 Image(systemName: "clock")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Text("ORA")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.caption2.weight(.bold))
                     .foregroundStyle(.secondary)
                 Spacer()
             }
@@ -533,8 +564,8 @@ struct AppointmentWeekView: View {
                     // Compact centered vertical header for 5-day / 7-day narrow columns
                     VStack(spacing: 2) {
                         Text(dayName.uppercased())
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(isToday ? Color.red : (isSelected ? Color.blue : Color.secondary))
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(isToday ? Color.red : (isSelected ? Color.accentColor : Color.secondary))
                             .lineLimit(1)
                         
                         ZStack {
@@ -544,13 +575,13 @@ struct AppointmentWeekView: View {
                                     .frame(width: 22, height: 22)
                             } else if isSelected {
                                 Circle()
-                                    .fill(Color.blue.opacity(0.18))
+                                    .fill(Color.accentColor.opacity(0.18))
                                     .frame(width: 22, height: 22)
                             }
                             
                             Text("\(dayNum)")
-                                .font(.system(size: 12, weight: isToday || isSelected ? .bold : .semibold))
-                                .foregroundStyle(isToday ? Color.white : (isSelected ? Color.blue : Color.primary))
+                                .font(.caption.weight(isToday || isSelected ? .bold : .semibold))
+                                .foregroundStyle(isToday ? Color.white : (isSelected ? Color.accentColor : Color.primary))
                         }
                         .frame(width: 22, height: 22)
                     }
@@ -566,30 +597,30 @@ struct AppointmentWeekView: View {
                                     .frame(width: 26, height: 26)
                             } else if isSelected {
                                 Circle()
-                                    .fill(Color.blue.opacity(0.18))
+                                    .fill(Color.accentColor.opacity(0.18))
                                     .frame(width: 26, height: 26)
                             }
                             
                             Text("\(dayNum)")
-                                .font(.system(size: 13, weight: isToday || isSelected ? .bold : .semibold))
-                                .foregroundStyle(isToday ? Color.white : (isSelected ? Color.blue : Color.primary))
+                                .font(.footnote.weight(isToday || isSelected ? .bold : .semibold))
+                                .foregroundStyle(isToday ? Color.white : (isSelected ? Color.accentColor : Color.primary))
                         }
                         .frame(width: 26, height: 26)
                         
                         VStack(alignment: .leading, spacing: 1) {
                             Text(dayName.uppercased())
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(isToday ? Color.red : (isSelected ? Color.blue : Color.primary))
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(isToday ? Color.red : (isSelected ? Color.accentColor : Color.primary))
                                 .lineLimit(1)
                             
                             if closed && apptCount == 0 {
                                 Text("Chiuso")
-                                    .font(.system(size: 8, weight: .bold))
+                                    .font(.caption2.weight(.bold))
                                     .foregroundStyle(.secondary)
                             } else if apptCount > 0 {
-                                Text("\(apptCount) appt")
-                                    .font(.system(size: 8, weight: .semibold))
-                                    .foregroundStyle(isToday ? Color.red : Color.blue)
+                                Text("\(apptCount) app.")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(isToday ? Color.red : Color.accentColor)
                             }
                         }
                         
@@ -602,6 +633,45 @@ struct AppointmentWeekView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(dayName) \(dayNum), \(closed && apptCount == 0 ? "salone chiuso" : (apptCount == 1 ? "1 appuntamento" : "\(apptCount) appuntamenti"))")
+        .accessibilityAction(named: Text("Nuovo appuntamento in questa giornata")) {
+            handleSlotLongPress(day: day, hour: initialScrollTargetHour(), minute: 0)
+        }
+    }
+    
+    private var calendarTipBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "hand.tap.fill")
+                .font(.caption)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            #if os(macOS)
+            Text("Fai doppio click su uno slot libero per creare un appuntamento.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            #else
+            Text("Tieni premuto uno slot libero per creare un appuntamento.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            #endif
+            Spacer(minLength: 4)
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    hasDismissedSlotTip = true
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 36, minHeight: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Chiudi suggerimento")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(Color.accentColor.opacity(0.08))
     }
     
     // MARK: - Time Column (08:00 to 20:00)
@@ -612,7 +682,7 @@ struct AppointmentWeekView: View {
                     HStack(spacing: 0) {
                         Spacer()
                         Text(String(format: "%02d:00", hour))
-                            .font(.system(size: 10, weight: .regular).monospacedDigit())
+                            .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .offset(y: -7)
                         Spacer().frame(width: 3)
@@ -620,6 +690,7 @@ struct AppointmentWeekView: View {
                     Spacer()
                 }
                 .frame(height: hourHeight)
+                .id("hour-\(hour)")
             }
         }
     }
@@ -688,22 +759,12 @@ struct AppointmentWeekView: View {
                             .frame(height: 0.5)
                             .offset(y: hourHeight / 2.0)
                         
-                        // Long-press slot (:00)
-                        Color.clear
-                            .frame(height: hourHeight / 2.0)
-                            .contentShape(Rectangle())
-                            .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 12) {
-                                handleSlotLongPress(day: day, hour: hour, minute: 0)
-                            }
+                        // Interactive slot (:00)
+                        interactiveEmptySlot(day: day, hour: hour, minute: 0)
                             .offset(y: 0)
                         
-                        // Long-press slot (:30)
-                        Color.clear
-                            .frame(height: hourHeight / 2.0)
-                            .contentShape(Rectangle())
-                            .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 12) {
-                                handleSlotLongPress(day: day, hour: hour, minute: 30)
-                            }
+                        // Interactive slot (:30)
+                        interactiveEmptySlot(day: day, hour: hour, minute: 30)
                             .offset(y: hourHeight / 2.0)
                     }
                     .frame(height: hourHeight)
@@ -735,11 +796,11 @@ struct AppointmentWeekView: View {
                             .fill(Color.secondary.opacity(0.09))
                         HStack(spacing: 3) {
                             Image(systemName: "cup.and.saucer.fill")
-                                .font(.system(size: 9))
-                                .foregroundStyle(.secondary.opacity(0.7))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary.opacity(0.75))
                             Text("Pausa")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.secondary.opacity(0.7))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary.opacity(0.75))
                         }
                         .padding(.leading, 4)
                     }
@@ -770,11 +831,19 @@ struct AppointmentWeekView: View {
                     .offset(x: leftOffset, y: topOffset)
                     .onTapGesture {
                         Haptics.play(.light)
-                        selectedAppointment = appt
+                        if let onSelectAppointment {
+                            onSelectAppointment(appt)
+                        } else {
+                            selectedAppointment = appt
+                        }
                     }
                     .contextMenu {
                         Button {
-                            selectedAppointment = appt
+                            if let onSelectAppointment {
+                                onSelectAppointment(appt)
+                            } else {
+                                selectedAppointment = appt
+                            }
                         } label: {
                             Label("Visualizza Dettagli", systemImage: "info.circle")
                         }
@@ -792,14 +861,18 @@ struct AppointmentWeekView: View {
                             }
                         } else if appt.status == .scheduled {
                             Button {
-                                Task {
-                                    if let id = appt.id {
-                                        let ok = await viewModel.completeAppointment(id: id)
-                                        if ok { Haptics.play(.success) }
+                                if let onCheckoutAppointment {
+                                    onCheckoutAppointment(appt)
+                                } else {
+                                    Task {
+                                        if let id = appt.id {
+                                            let ok = await viewModel.completeAppointment(id: id)
+                                            if ok { Haptics.play(.success) }
+                                        }
                                     }
                                 }
                             } label: {
-                                Label("Completa", systemImage: "checkmark.seal")
+                                Label("Completa e Incassa", systemImage: "checkmark.seal.fill")
                             }
                         }
                         
@@ -954,6 +1027,81 @@ struct AppointmentWeekView: View {
     
     // MARK: - Actions & Helpers
     
+    @ViewBuilder
+    private func interactiveEmptySlot(day: Date, hour: Int, minute: Int) -> some View {
+        let slot = CalendarSlotTarget(day: Self.startOfDay(day), hour: hour, minute: minute)
+        let isPressed = pressedSlot == slot
+        let isHovered = hoveredSlot == slot
+        let timeStr = String(format: "%02d:%02d", hour, minute)
+        
+        ZStack(alignment: .leading) {
+            if isPressed {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.18))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    )
+                    .padding(.horizontal, 2)
+                Text("+ \(timeStr)")
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.leading, 6)
+            } else if isHovered {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.08))
+                    .padding(.horizontal, 2)
+                Text("+ \(timeStr)")
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .foregroundStyle(Color.accentColor.opacity(0.8))
+                    .padding(.leading, 6)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(height: hourHeight / 2.0)
+        .contentShape(Rectangle())
+        #if os(macOS)
+        .onHover { hovering in
+            if hovering {
+                hoveredSlot = slot
+            } else if hoveredSlot == slot {
+                hoveredSlot = nil
+            }
+        }
+        .onTapGesture(count: 2) {
+            handleSlotLongPress(day: day, hour: hour, minute: minute)
+        }
+        #endif
+        .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 12, pressing: { isPressing in
+            withAnimation(.easeInOut(duration: 0.12)) {
+                if isPressing {
+                    pressedSlot = slot
+                } else if pressedSlot == slot {
+                    pressedSlot = nil
+                }
+            }
+        }) {
+            pressedSlot = nil
+            handleSlotLongPress(day: day, hour: hour, minute: minute)
+        }
+    }
+    
+    private func initialScrollTargetHour() -> Int {
+        let nowHour = Calendar.current.component(.hour, from: Date())
+        if nowHour >= minHour && nowHour < maxHour {
+            return max(minHour, nowHour - 1)
+        }
+        // Fallback to earliest configured salon opening hour, else 9
+        let openingHours = salonBusinessHours
+            .filter(\.isOpen)
+            .compactMap { Int($0.startTime.split(separator: ":").first ?? "") }
+        if let earliestOpen = openingHours.min() {
+            return max(minHour, min(maxHour - 1, earliestOpen))
+        }
+        return max(minHour, min(maxHour - 1, 9))
+    }
+    
     private func handleSlotLongPress(day: Date, hour: Int, minute: Int) {
         Haptics.play(.medium)
         let cal = Calendar.current
@@ -1040,21 +1188,23 @@ struct AppointmentWeekView: View {
         }
     }
     
-    private func isDayClosed(day: Date) -> Bool {
-        guard !salonBusinessHours.isEmpty else { return false }
-        let jsDay = Calendar.current.component(.weekday, from: day) // 1=Sun, 2=Mon...
-        let dayOfWeek = (jsDay == 1) ? 0 : (jsDay - 1)
-        if let hour = salonBusinessHours.first(where: { $0.dayOfWeek == dayOfWeek }) {
-            return !hour.isOpen
+    private func businessHour(for day: Date) -> BusinessHourItem? {
+        guard !salonBusinessHours.isEmpty else { return nil }
+        let calWeekday = Calendar.current.component(.weekday, from: day) // 1=Sun, 2=Mon, ..., 7=Sat
+        let isoDay = (calWeekday == 1) ? 7 : (calWeekday - 1) // 1=Mon ... 7=Sun
+        // Support both ISO (7=Sun) and JS/Go (0=Sun) conventions cleanly
+        return salonBusinessHours.first { hour in
+            hour.dayOfWeek == isoDay || (isoDay == 7 && hour.dayOfWeek == 0)
         }
-        return false
+    }
+    
+    private func isDayClosed(day: Date) -> Bool {
+        guard let hour = businessHour(for: day) else { return false }
+        return !hour.isOpen
     }
     
     private func getDayBreak(day: Date) -> (startMin: Int?, endMin: Int?)? {
-        guard !salonBusinessHours.isEmpty else { return nil }
-        let jsDay = Calendar.current.component(.weekday, from: day)
-        let dayOfWeek = (jsDay == 1) ? 0 : (jsDay - 1)
-        if let hour = salonBusinessHours.first(where: { $0.dayOfWeek == dayOfWeek }),
+        if let hour = businessHour(for: day),
            let bStart = hour.breakStart, let bEnd = hour.breakEnd,
            !bStart.isEmpty, !bEnd.isEmpty {
             let sParts = bStart.split(separator: ":").compactMap { Int($0) }
@@ -1127,6 +1277,13 @@ struct AppointmentWeekView: View {
     }
 }
 
+// MARK: - Calendar Slot Target (Hover / Long-Press Preview)
+private struct CalendarSlotTarget: Equatable {
+    let day: Date
+    let hour: Int
+    let minute: Int
+}
+
 // MARK: - Layout Appointment Model
 struct LayoutAppointment: Identifiable {
     var id: UUID { appointment.id ?? UUID() }
@@ -1142,23 +1299,17 @@ struct WeekAppointmentCard: View {
     let height: CGFloat
     let isCompact: Bool
 
-    private var accentColor: Color {
+    /// Staff color ONLY for the left stripe & staff dot (decoupled from status semantics).
+    private var staffStripeColor: Color {
         if let staffColor = appointment.staffMember?.color, !staffColor.isEmpty {
             return Color(hex: staffColor)
         }
         return semanticStatusColor
     }
 
+    /// Strict semantic status color for badge, tint & border.
     private var semanticStatusColor: Color {
-        switch appointment.status {
-        case .scheduled: return .blue
-        case .pending: return .orange
-        case .completed: return .green
-        case .rescheduled: return .purple
-        case .cancelled: return .red
-        case .expired: return .gray
-        case .none: return .blue
-        }
+        appointment.status?.semanticColor ?? .blue
     }
 
     private var isPending: Bool {
@@ -1198,9 +1349,9 @@ struct WeekAppointmentCard: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Left solid accent stripe
+            // Left solid stripe: staff color only
             Rectangle()
-                .fill(accentColor)
+                .fill(staffStripeColor)
                 .frame(width: width < 64 ? 3 : 3.5)
 
             Group {
@@ -1208,14 +1359,14 @@ struct WeekAppointmentCard: View {
                     // Ultra-compact single-line layout for short (<= 30 min) slots
                     HStack(spacing: 4) {
                         Text(appointment.startTime)
-                            .font(.system(size: 9.5, weight: .bold).monospacedDigit())
-                            .foregroundStyle(accentColor)
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(semanticStatusColor)
                             .lineLimit(1)
                             .fixedSize()
 
                         if width >= 72 {
                             Text(clientDisplayName)
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                         }
@@ -1224,7 +1375,7 @@ struct WeekAppointmentCard: View {
 
                         if width >= 85, let status = appointment.status {
                             Image(systemName: status.iconName)
-                                .font(.system(size: 8.5, weight: .semibold))
+                                .font(.caption2.weight(.semibold))
                                 .foregroundStyle(semanticStatusColor)
                         }
                     }
@@ -1235,35 +1386,35 @@ struct WeekAppointmentCard: View {
                         // Top row: time + status indicator (+ allergy warning)
                         HStack(spacing: 3) {
                             Text(timeLabel)
-                                .font(.system(size: width < 64 ? 9 : 10, weight: .bold).monospacedDigit())
-                                .foregroundStyle(accentColor)
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .foregroundStyle(semanticStatusColor)
                                 .lineLimit(1)
 
                             Spacer(minLength: 0)
 
                             if hasAllergies && width >= 82 {
                                 Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.system(size: 8))
-                                    .foregroundStyle(.red)
+                                    .font(.caption2)
+                                    .foregroundStyle(Color.allergyAlert)
                             }
 
                             if width >= 62, let status = appointment.status {
                                 Image(systemName: status.iconName)
-                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .font(.caption2.weight(.semibold))
                                     .foregroundStyle(semanticStatusColor)
                             }
                         }
 
                         // Client Name
                         Text(clientDisplayName)
-                            .font(.system(size: width < 64 ? 10 : 11.5, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(height >= 72 && width < 80 ? 2 : 1)
 
                         // Service summary (if height permits)
                         if height >= 52, width >= 68, let summary = servicesSummary {
                             Text(summary)
-                                .font(.system(size: 9.5))
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -1278,7 +1429,7 @@ struct WeekAppointmentCard: View {
                                             .fill(Color(hex: staff.color ?? "#9333EA"))
                                             .frame(width: 5, height: 5)
                                         Text(staff.displayName)
-                                            .font(.system(size: 8.5, weight: .medium))
+                                            .font(.caption2.weight(.medium))
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
@@ -1288,8 +1439,8 @@ struct WeekAppointmentCard: View {
 
                                 if appointment.totalPrice != nil || appointment.finalPrice != nil {
                                     Text(appointment.formattedFinalPrice)
-                                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                                        .foregroundStyle(.primary.opacity(0.8))
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(.primary.opacity(0.85))
                                         .lineLimit(1)
                                         .fixedSize()
                                 }
@@ -1305,22 +1456,26 @@ struct WeekAppointmentCard: View {
         }
         .background(
             ZStack {
-                Color.systemBackgroundCompat
-                accentColor.opacity(isCompleted ? 0.10 : 0.15)
+                Color.secondaryGroupedBackgroundCompat
+                semanticStatusColor.opacity(isCompleted ? 0.08 : 0.12)
             }
         )
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .stroke(
-                    isPending ? Color.orange.opacity(0.75) : accentColor.opacity(0.32),
+                    isPending ? Color.orange.opacity(0.8) : semanticStatusColor.opacity(0.35),
                     style: isPending
-                        ? StrokeStyle(lineWidth: 1.1, dash: [4, 2.5])
-                        : StrokeStyle(lineWidth: 0.75)
+                        ? StrokeStyle(lineWidth: 1.2, dash: [4, 2.5])
+                        : StrokeStyle(lineWidth: 0.8)
                 )
         )
         .shadow(color: Color.black.opacity(0.05), radius: 1.5, x: 0, y: 1)
         .opacity(isCompleted ? 0.82 : 1.0)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("\(appointment.startTime), \(appointment.client?.fullName ?? "Cliente")\(servicesSummary.map { ", \($0)" } ?? ""), stato \(appointment.status?.displayName ?? "")\(hasAllergies ? ", attenzione allergie" : "")")
+        .accessibilityHint("Tocca per aprire i dettagli dell'appuntamento")
     }
 }

@@ -3,17 +3,16 @@ import SwiftUI
 struct ExpenseListView: View {
     @EnvironmentObject var salonManager: SalonManager
     @Environment(\.commandPaletteState) private var commandPaletteState
+    @Environment(\.navigationRouter) private var router
     @State private var expenses: [Expense] = []
     @State private var isLoading = true
     @State private var showingForm = false
-    @State private var selectedMonth: String = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM"
-        return f.string(from: .now)
-    }()
+    @State private var selectedMonth: String = DateFormatting.yearMonthFormatter.string(from: .now)
     @State private var selectedCategory: ExpenseCategory?
     @State private var expenseToDelete: Expense?
     @State private var showingDeleteConfirm = false
+    @State private var errorMessage: String? = nil
+    @State private var showError = false
     
     private var monthlyTotal: Int {
         expenses.reduce(0) { $0 + $1.amount }
@@ -28,20 +27,19 @@ struct ExpenseListView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Text(CurrencyFormatting.euros(fromCents: monthlyTotal))
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .font(.largeTitle.weight(.bold))
+                        .fontDesign(.rounded)
                         .foregroundStyle(.red)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Totale mese: \(CurrencyFormatting.euros(fromCents: monthlyTotal))")
             }
             
             // Filters
             Section {
-                HStack {
-                    Text("Mese")
-                    Spacer()
-                    MonthPicker(selectedMonth: $selectedMonth)
-                }
+                MonthPicker(selectedMonth: $selectedMonth)
                 
                 Picker("Categoria", selection: $selectedCategory) {
                     Text("Tutte").tag(Optional<ExpenseCategory>.none)
@@ -67,9 +65,12 @@ struct ExpenseListView: View {
                 } else {
                     ForEach(expenses) { expense in
                         NavigationLink {
-                            ExpenseDetailView(expense: expense, onUpdate: {
-                                Task { await loadExpenses() }
-                            })
+                            ExpenseDetailView(
+                                expense: expense,
+                                onUpdate: {
+                                    Task { await loadExpenses() }
+                                }
+                            )
                         } label: {
                             ExpenseRowView(expense: expense)
                         }
@@ -80,6 +81,14 @@ struct ExpenseListView: View {
                                 showingDeleteConfirm = true
                             } label: {
                                 Label("Elimina", systemImage: "trash")
+                            }
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                expenseToDelete = expense
+                                showingDeleteConfirm = true
+                            } label: {
+                                Label("Elimina Spesa", systemImage: "trash")
                             }
                         }
                     }
@@ -120,7 +129,9 @@ struct ExpenseListView: View {
                             Haptics.play(.warning)
                             await loadExpenses()
                         } catch {
-                            print("Error deleting expense: \(error)")
+                            errorMessage = error.localizedDescription
+                            showError = true
+                            Haptics.play(.error)
                         }
                     }
                 }
@@ -129,6 +140,14 @@ struct ExpenseListView: View {
             if let exp = expenseToDelete {
                 Text("Vuoi davvero eliminare la spesa \"\(exp.description)\" di \(exp.formattedAmount)?")
             }
+        }
+        .alert("Errore", isPresented: $showError) {
+            Button("Riprova") {
+                Task { await loadExpenses() }
+            }
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(errorMessage ?? "Si è verificato un errore durante il caricamento delle spese.")
         }
         .task { await loadExpenses() }
         .refreshable {
@@ -145,6 +164,9 @@ struct ExpenseListView: View {
         .onChange(of: salonManager.selectedSalon) { _, _ in
             Task { await loadExpenses() }
         }
+        .onChange(of: router?.refreshTick ?? 0) { _, _ in
+            Task { await loadExpenses() }
+        }
     }
     
     private func loadExpenses() async {
@@ -155,41 +177,12 @@ struct ExpenseListView: View {
                 category: selectedCategory?.rawValue,
                 salonId: salonManager.selectedSalonId
             )
+            commandPaletteState?.updateExpenses(expenses)
         } catch {
-            print("Error loading expenses: \(error)")
+            errorMessage = error.localizedDescription
+            showError = true
         }
         isLoading = false
-        configureCommandPalette()
-    }
-    
-    private func configureCommandPalette() {
-        commandPaletteState?.setSalonManager(salonManager)
-        commandPaletteState?.updateExpenses(expenses)
-        
-        commandPaletteState?.onNewExpense = {
-            showingForm = true
-        }
-        
-        commandPaletteState?.onNavigateExpenses = { newExpense, _ in
-            if newExpense {
-                showingForm = true
-            }
-        }
-    }
-    
-    private func deleteExpenses(at offsets: IndexSet) {
-        for index in offsets {
-            let expense = expenses[index]
-            guard let id = expense.id else { continue }
-            Task {
-                do {
-                    try await APIClient.shared.deleteExpense(id: id)
-                    await loadExpenses()
-                } catch {
-                    print("Error deleting expense: \(error)")
-                }
-            }
-        }
     }
 }
 
@@ -202,8 +195,9 @@ struct ExpenseRowView: View {
         HStack(spacing: 12) {
             Image(systemName: expense.category.iconName)
                 .font(.title3)
-                .foregroundStyle(.blue)
+                .foregroundStyle(Color.accentColor)
                 .frame(width: 32)
+                .accessibilityHidden(true)
             
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -219,6 +213,7 @@ struct ExpenseRowView: View {
                     if expense.isRecurring {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.caption2)
+                            .accessibilityLabel("Spesa ricorrente")
                     }
                 }
                 .font(.caption)
@@ -232,6 +227,7 @@ struct ExpenseRowView: View {
                     .font(.subheadline)
                     .fontWeight(.semibold)
                     .foregroundStyle(.red)
+                    .monospacedDigit()
                 Text(expense.paymentMethod.displayName)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -241,25 +237,23 @@ struct ExpenseRowView: View {
     }
 }
 
-// MARK: - Month Picker
+// MARK: - Month Picker (24 months)
 
 struct MonthPicker: View {
     @Binding var selectedMonth: String
     
     private var months: [String] {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM"
         var result: [String] = []
-        for i in stride(from: 5, through: 0, by: -1) {
+        for i in stride(from: 23, through: 0, by: -1) {
             if let date = Calendar.current.date(byAdding: .month, value: -i, to: .now) {
-                result.append(f.string(from: date))
+                result.append(DateFormatting.yearMonthFormatter.string(from: date))
             }
         }
         return result
     }
     
     var body: some View {
-        Picker("", selection: $selectedMonth) {
+        Picker("Mese", selection: $selectedMonth) {
             ForEach(months, id: \.self) { m in
                 Text(displayMonth(m)).tag(m)
             }
@@ -268,12 +262,7 @@ struct MonthPicker: View {
     }
     
     private func displayMonth(_ s: String) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM"
-        guard let date = f.date(from: s) else { return s }
-        let display = DateFormatter()
-        display.dateFormat = "MMMM yyyy"
-        display.locale = Locale(identifier: "it_IT")
-        return display.string(from: date).capitalized
+        guard let date = DateFormatting.yearMonthFormatter.date(from: s) else { return s }
+        return DateFormatting.italianMonthYearFormatter.string(from: date).capitalized
     }
 }

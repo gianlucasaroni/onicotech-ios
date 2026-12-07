@@ -25,6 +25,8 @@ struct SalonHoursView: View {
     private let timeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
         return f
     }()
     
@@ -35,9 +37,17 @@ struct SalonHoursView: View {
             } else {
                 Form {
                     Section {
-                        Text("Imposta gli orari di apertura della sede **\(salon.name)** utilizzati per la prenotazione online dei clienti.")
+                        Text("Imposta gli orari di apertura della sede **\(salon.name)** utilizzati per la prenotazione online delle clienti.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                        
+                        Button {
+                            copyMondayToWeekdays()
+                        } label: {
+                            Label("Copia orari di Lunedì su Mar–Sab", systemImage: "doc.on.doc")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .disabled(hours.isEmpty)
                     }
                     
                     ForEach($hours) { $item in
@@ -77,10 +87,28 @@ struct SalonHoursView: View {
         .alert("Orari Salvati", isPresented: $showSavedAlert) {
             Button("OK", role: .cancel) { dismiss() }
         } message: {
-            Text("Gli orari di apertura per la sede '\(salon.name)' sono stati aggiornati.")
+            Text("Gli orari di apertura per la sede \"\(salon.name)\" sono stati aggiornati.")
+        }
+        .alert("Errore", isPresented: $viewModel.showError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(viewModel.errorMessage ?? "Impossibile salvare gli orari.")
         }
         .task {
             await loadHours()
+        }
+    }
+    
+    private func copyMondayToWeekdays() {
+        guard let monday = hours.first(where: { $0.dayOfWeek == 1 }) else { return }
+        Haptics.play(.selection)
+        for index in hours.indices where (2...6).contains(hours[index].dayOfWeek) {
+            hours[index].isOpen = monday.isOpen
+            hours[index].startTime = monday.startTime
+            hours[index].endTime = monday.endTime
+            hours[index].hasBreak = monday.hasBreak
+            hours[index].breakStart = monday.breakStart
+            hours[index].breakEnd = monday.breakEnd
         }
     }
     

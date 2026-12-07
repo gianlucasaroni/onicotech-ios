@@ -25,12 +25,18 @@ struct ProductSaleFormView: View {
     @State private var cartItems: [CartItem] = []
     
     @State private var showingProductPicker = false
+    @State private var showingClientPicker = false
     @State private var isSubmitting = false
     
     init(viewModel: ProductViewModel, defaultSalonId: UUID?) {
         self.viewModel = viewModel
         let initialSalon = defaultSalonId ?? UUID()
         _selectedSalonId = State(initialValue: initialSalon)
+    }
+    
+    private var selectedClient: Client? {
+        guard let selectedClientId else { return nil }
+        return clientViewModel.clients.first(where: { $0.id == selectedClientId })
     }
     
     var totalAmountCents: Int {
@@ -51,20 +57,43 @@ struct ProductSaleFormView: View {
                         LabeledContent("Sede Salone", value: onlySalon.name)
                     }
                     
-                    Picker("Cliente", selection: $selectedClientId) {
-                        Text("Anonimo / Al banco").tag(UUID?.none)
-                        ForEach(clientViewModel.clients) { client in
-                            Text("\(client.firstName) \(client.lastName)").tag(UUID?.some(client.id ?? UUID()))
+                    HStack {
+                        Button {
+                            showingClientPicker = true
+                        } label: {
+                            HStack {
+                                Text("Cliente")
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text(selectedClient?.fullName ?? "Anonimo / Al banco")
+                                    .foregroundStyle(selectedClient == nil ? .secondary : Color.accentColor)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        
+                        if selectedClientId != nil {
+                            Button {
+                                selectedClientId = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                                    .frame(minWidth: 32, minHeight: 32)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Rimuovi cliente selezionato")
                         }
                     }
                     
                     DatePicker("Data Vendita", selection: $saleDate, displayedComponents: .date)
                     
                     Picker("Metodo di Pagamento", selection: $paymentMethod) {
-                        Text("Contanti").tag("cash")
-                        Text("POS / Carta").tag("card")
-                        Text("Satispay").tag("satispay")
-                        Text("Bonifico").tag("transfer")
+                        ForEach(CheckoutPaymentMethod.allCases) { method in
+                            Text(method.displayName).tag(method.rawValue)
+                        }
                     }
                 }
                 
@@ -85,26 +114,30 @@ struct ProductSaleFormView: View {
                         .padding(.vertical, 8)
                     } else {
                         ForEach($cartItems) { $item in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(alignment: .firstTextBaseline) {
                                     Text(item.product.name)
                                         .font(.body.weight(.medium))
+                                        .lineLimit(2)
+                                    Spacer()
+                                    Text(CurrencyFormatting.euros(fromCents: item.subtotal))
+                                        .font(.callout.weight(.semibold))
+                                        .monospacedDigit()
+                                }
+                                
+                                HStack {
                                     Text("\(CurrencyFormatting.euros(fromCents: item.unitPrice)) cad.")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Stepper(value: $item.quantity, in: 1...99) {
+                                        Text("\(item.quantity) pz")
+                                            .font(.callout.monospacedDigit())
+                                    }
+                                    .fixedSize()
                                 }
-                                
-                                Spacer()
-                                
-                                Stepper(value: $item.quantity, in: 1...99) {
-                                    Text("\(item.quantity) pz")
-                                        .font(.callout.monospacedDigit())
-                                }
-                                
-                                Text(CurrencyFormatting.euros(fromCents: item.subtotal))
-                                    .font(.callout.weight(.semibold))
-                                    .frame(minWidth: 65, alignment: .trailing)
                             }
+                            .padding(.vertical, 2)
                         }
                         .onDelete { indexSet in
                             cartItems.remove(atOffsets: indexSet)
@@ -133,6 +166,7 @@ struct ProductSaleFormView: View {
                             Text(CurrencyFormatting.euros(fromCents: totalAmountCents))
                                 .font(.title3.weight(.bold))
                                 .foregroundStyle(.green)
+                                .monospacedDigit()
                         }
                     }
                 }
@@ -149,6 +183,7 @@ struct ProductSaleFormView: View {
                     Button("Annulla") {
                         dismiss()
                     }
+                    .disabled(isSubmitting)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Registra Incasso") {
@@ -167,6 +202,22 @@ struct ProductSaleFormView: View {
                     addProductToCart(product)
                 }
             }
+            .sheet(isPresented: $showingClientPicker) {
+                ClientPickerSheet(
+                    clients: clientViewModel.clients,
+                    selectedClientId: $selectedClientId,
+                    onClientCreated: { newClient in
+                        clientViewModel.clients.append(newClient)
+                        selectedClientId = newClient.id
+                    }
+                )
+            }
+            .alert("Errore", isPresented: $viewModel.showError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(viewModel.errorMessage ?? "Impossibile registrare la vendita.")
+            }
+            .interactiveDismissDisabled(isSubmitting)
             .task {
                 if let salonId = salonManager.selectedSalonId {
                     selectedSalonId = salonId
@@ -190,9 +241,7 @@ struct ProductSaleFormView: View {
         guard !cartItems.isEmpty else { return }
         isSubmitting = true
         
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        let dateString = formatter.string(from: saleDate)
+        let dateString = DateFormatting.isoDateFormatter.string(from: saleDate)
         
         let itemRequests = cartItems.map {
             ProductSaleItemRequest(
@@ -208,7 +257,7 @@ struct ProductSaleFormView: View {
             appointmentId: nil,
             date: dateString,
             paymentMethod: paymentMethod,
-            notes: notes.isEmpty ? nil : notes,
+            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : notes.trimmingCharacters(in: .whitespacesAndNewlines),
             items: itemRequests
         )
         
@@ -277,6 +326,11 @@ struct ProductCatalogPickerView: View {
                 }
             }
             .searchable(text: $searchText, prompt: "Cerca prodotto per nome o brand...")
+            .overlay {
+                if filtered.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
+                }
+            }
             .navigationTitle("Seleziona Prodotto")
             .inlineNavigationTitle()
             .toolbar {

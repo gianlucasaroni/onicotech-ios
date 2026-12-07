@@ -29,7 +29,7 @@ struct SalonDetailView: View {
                         
                         if salon.isDefault {
                             Text("PREDEFINITA")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.caption2.bold())
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(Color.yellow.opacity(0.2))
@@ -39,7 +39,7 @@ struct SalonDetailView: View {
                         
                         if !salon.active {
                             Text("INATTIVA")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.caption2.bold())
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(Color.secondary.opacity(0.2))
@@ -57,7 +57,7 @@ struct SalonDetailView: View {
                 .padding(.vertical, 4)
                 
                 if let phone = salon.phone, !phone.isEmpty {
-                    if let url = URL(string: "tel://\(phone.filter { "0123456789+".contains($0) })") {
+                    if let url = ContactURLHelper.telURL(from: phone) {
                         Link(destination: url) {
                             HStack {
                                 Label(phone, systemImage: "phone.fill")
@@ -73,7 +73,7 @@ struct SalonDetailView: View {
                 }
                 
                 if let email = salon.email, !email.isEmpty {
-                    if let url = URL(string: "mailto:\(email)") {
+                    if let url = ContactURLHelper.mailtoURL(from: email) {
                         Link(destination: url) {
                             HStack {
                                 Label(email, systemImage: "envelope.fill")
@@ -267,18 +267,18 @@ struct SalonDetailView: View {
                 }
             }
         } message: {
-            Text("Sei sicuro di voler eliminare la sede '\(salon.name)'? Tutti i dati associati verranno rimossi.")
+            Text("Vuoi eliminare la sede \"\(salon.name)\"? Tutti i dati associati verranno rimossi.")
+        }
+        .alert("Errore", isPresented: $viewModel.showError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(viewModel.errorMessage ?? "Si è verificato un errore imprevisto.")
         }
     }
     
     private func copyBookingLink() {
         let fullUrl = salon.bookingURL()
-        #if os(iOS)
-        UIPasteboard.general.string = fullUrl
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(fullUrl, forType: .string)
-        #endif
+        ClipboardHelper.copy(fullUrl)
         
         withAnimation {
             copiedLinkFeedback = true

@@ -75,7 +75,7 @@ struct TaxCalculatorView: View {
                     Text("€")
                         .font(.title2)
                         .bold()
-                        .foregroundColor(.purple)
+                        .foregroundStyle(Color.accentColor)
                     TextField("Importo", text: $amountString)
                         .decimalKeyboard()
                         .font(.title2)
@@ -89,7 +89,7 @@ struct TaxCalculatorView: View {
                                 amountString = "\(val)"
                             }
                             .buttonStyle(.bordered)
-                            .tint(amountString == "\(val)" ? .purple : .gray)
+                            .tint(amountString == "\(val)" ? Color.accentColor : .gray)
                         }
                     }
                     .padding(.vertical, 4)
@@ -102,26 +102,28 @@ struct TaxCalculatorView: View {
                     Text(calculationMode == "net_to_gross" ? "PREZZO CONSIGLIATO DA CHIEDERE" : "GUADAGNO NETTO EFFETTIVO")
                         .font(.caption)
                         .fontWeight(.heavy)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                     
                     Text(calculationMode == "net_to_gross" ? result.formattedSuggestedRounded : result.formattedNet)
-                        .font(.system(size: 40, weight: .black, design: .rounded))
-                        .foregroundColor(calculationMode == "net_to_gross" ? .purple : .green)
+                        .font(.largeTitle.weight(.black))
+                        .fontDesign(.rounded)
+                        .minimumScaleFactor(0.75)
+                        .foregroundStyle(calculationMode == "net_to_gross" ? Color.accentColor : .green)
                     
                     if calculationMode == "net_to_gross" {
                         Text("Prezzo esatto: \(result.formattedGross) • Arrotondato a listino: \(result.formattedSuggestedRounded)")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                         
                         Text("Chiedendo \(result.formattedSuggestedRounded), dopo imposta (\(Int(result.taxRatePercent))%) e INPS (\(String(format: "%.1f", result.inpsEffectiveRatePercent))%) ti rimarranno esattamente \(result.formattedNet) netti puliti.")
                             .font(.footnote)
                             .multilineTextAlignment(.center)
-                            .foregroundColor(.primary)
+                            .foregroundStyle(.primary)
                             .padding(.top, 4)
                     } else {
                         Text("Margine Netto: \(String(format: "%.1f", result.netMarginPercent))% • Prelievo Totale: \(String(format: "%.1f", result.effectiveTaxBurdenPercent))%")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -167,7 +169,7 @@ struct TaxCalculatorView: View {
                         Text("Costi Materiali Cabina")
                         Spacer()
                         Text("\(Int(materialCostPercent))%")
-                            .foregroundColor(.purple)
+                            .foregroundStyle(Color.accentColor)
                             .bold()
                     }
                     Slider(value: $materialCostPercent, in: 0...35, step: 5)
@@ -181,7 +183,7 @@ struct TaxCalculatorView: View {
                         Text("Forfettario 5%")
                             .font(.headline)
                         Text(calculationMode == "net_to_gross" ? "Chiedi: \(scenario5.formattedSuggestedRounded)" : "Netto: \(scenario5.formattedNet)")
-                            .foregroundColor(.green)
+                            .foregroundStyle(.green)
                             .font(.subheadline)
                     }
                     Spacer()
@@ -189,7 +191,7 @@ struct TaxCalculatorView: View {
                         Text("Forfettario 15%")
                             .font(.headline)
                         Text(calculationMode == "net_to_gross" ? "Chiedi: \(scenario15.formattedSuggestedRounded)" : "Netto: \(scenario15.formattedNet)")
-                            .foregroundColor(.orange)
+                            .foregroundStyle(.orange)
                             .font(.subheadline)
                     }
                 }
@@ -199,13 +201,14 @@ struct TaxCalculatorView: View {
             Section("Normativa") {
                 Text("• Regime Forfettario: esente da IVA e ritenuta d'acconto (L. 190/2014). Limite ricavi annuo: 85.000 €.")
                     .font(.footnote)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 Text("• ATECO 96.22.01 / 96.02.03: il 67% dei ricavi è imponibile; il 33% è riconosciuto forfettariamente come spesa senza giustificativi.")
                     .font(.footnote)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
         }
         .navigationTitle("Calcolatore Fiscale")
+        .scrollDismissesKeyboard(.interactively)
     }
 }
 

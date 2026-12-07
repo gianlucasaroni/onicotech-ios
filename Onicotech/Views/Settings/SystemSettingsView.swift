@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SystemSettingsView: View {
+    @ObservedObject private var watchConnectivity = WatchConnectivityManager.shared
     @State private var isLoading = false
     @State private var showingCacheAlert = false
     @State private var cacheAlertMessage = ""
@@ -61,11 +62,11 @@ struct SystemSettingsView: View {
                 HStack {
                     Label("Stato Apple Watch", systemImage: "applewatch")
                     Spacer()
-                    if WatchConnectivityManager.shared.isWatchAppInstalled {
+                    if watchConnectivity.isWatchAppInstalled {
                         Text("App Installata")
                             .font(.caption)
                             .foregroundStyle(.green)
-                    } else if WatchConnectivityManager.shared.isWatchPaired {
+                    } else if watchConnectivity.isWatchPaired {
                         Text("Abbinato")
                             .font(.caption)
                             .foregroundStyle(.blue)
@@ -77,7 +78,7 @@ struct SystemSettingsView: View {
                 }
                 
                 Button {
-                    WatchConnectivityManager.shared.syncState()
+                    watchConnectivity.syncState()
                     Haptics.play(.success)
                 } label: {
                     Label("Sincronizza con Apple Watch", systemImage: "arrow.triangle.2.circlepath")

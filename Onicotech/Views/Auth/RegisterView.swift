@@ -12,6 +12,27 @@ struct RegisterView: View {
     
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @FocusState private var focusedField: Field?
+    
+    private enum Field: Hashable {
+        case firstName, lastName, email, password, confirmPassword
+    }
+    
+    private var hasMinimumLength: Bool {
+        password.count >= 6
+    }
+    
+    private var passwordsMatch: Bool {
+        !confirmPassword.isEmpty && password == confirmPassword
+    }
+    
+    private var isValid: Bool {
+        !firstName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !lastName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        hasMinimumLength &&
+        passwordsMatch
+    }
     
     var body: some View {
         ScrollView {
@@ -24,35 +45,64 @@ struct RegisterView: View {
                     Text("Inizia a gestire il tuo salone")
                         .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 32)
+                .padding(.vertical, 24)
                 
                 // Form
-                VStack(spacing: 16) {
+                VStack(spacing: 14) {
                     TextField("Nome", text: $firstName)
                         .textFieldStyle(.roundedBorder)
                         .textContentType(.givenName)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .firstName)
+                        .onSubmit { focusedField = .lastName }
                     
                     TextField("Cognome", text: $lastName)
                         .textFieldStyle(.roundedBorder)
                         .textContentType(.familyName)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .lastName)
+                        .onSubmit { focusedField = .email }
                     
                     TextField("Email", text: $email)
                         .textFieldStyle(.roundedBorder)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.emailAddress)
-                        #endif
+                        .emailKeyboard()
                         .textContentType(.emailAddress)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .email)
+                        .onSubmit { focusedField = .password }
                     
                     SecureField("Password", text: $password)
                         .textFieldStyle(.roundedBorder)
                         .textContentType(.newPassword)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .password)
+                        .onSubmit { focusedField = .confirmPassword }
                     
                     SecureField("Conferma Password", text: $confirmPassword)
                         .textFieldStyle(.roundedBorder)
                         .textContentType(.newPassword)
+                        .submitLabel(.go)
+                        .focused($focusedField, equals: .confirmPassword)
+                        .onSubmit {
+                            if isValid && !isLoading {
+                                Task { await register() }
+                            }
+                        }
+                    
+                    // Inline password requirement hints
+                    VStack(alignment: .leading, spacing: 6) {
+                        passwordHintRow(
+                            met: hasMinimumLength,
+                            text: "Almeno 6 caratteri"
+                        )
+                        passwordHintRow(
+                            met: passwordsMatch,
+                            text: "Le password coincidono"
+                        )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 2)
                 }
-                .padding(.horizontal)
                 
                 if let errorMessage {
                     Text(errorMessage)
@@ -75,28 +125,38 @@ struct RegisterView: View {
                                 .fontWeight(.semibold)
                         }
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(isValid ? Color.pink : Color.gray.opacity(0.3))
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(isValid && !isLoading ? Color.accentColor : Color.secondary.opacity(0.3))
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .contentShape(RoundedRectangle(cornerRadius: 12))
                 }
-                .padding(.horizontal)
+                .buttonStyle(.plain)
                 .disabled(!isValid || isLoading)
                 
                 Button("Hai già un account? Accedi") {
                     dismiss()
                 }
-                .foregroundStyle(.pink)
+                .foregroundStyle(Color.accentColor)
+                .frame(minHeight: 44)
             }
-            .padding()
+            .padding(.horizontal, 24)
+            .padding(.vertical)
+            .frame(maxWidth: 420)
+            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
     }
     
-    private var isValid: Bool {
-        !firstName.isEmpty && !lastName.isEmpty && !email.isEmpty && !password.isEmpty && password.count >= 6 && password == confirmPassword
+    private func passwordHintRow(met: Bool, text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: met ? "checkmark.circle.fill" : "circle")
+                .font(.caption)
+                .foregroundStyle(met ? .green : .secondary)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(met ? .green : .secondary)
+        }
     }
     
     private func register() async {
@@ -104,13 +164,12 @@ struct RegisterView: View {
         errorMessage = nil
         do {
             try await authManager.register(
-                firstName: firstName,
-                lastName: lastName,
-                email: email,
+                firstName: firstName.trimmingCharacters(in: .whitespacesAndNewlines),
+                lastName: lastName.trimmingCharacters(in: .whitespacesAndNewlines),
+                email: email.trimmingCharacters(in: .whitespacesAndNewlines),
                 password: password
             )
             Haptics.play(.success)
-            // Auth check in ContentView will auto-dismiss login flow
         } catch {
             Haptics.play(.error)
             errorMessage = "Errore durante la registrazione. Riprova."

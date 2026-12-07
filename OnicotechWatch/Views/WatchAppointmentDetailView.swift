@@ -1,9 +1,31 @@
 import SwiftUI
 
 struct WatchAppointmentDetailView: View {
-    let appointment: WatchAppointment
+    let appointmentId: UUID
+    let initialAppointment: WatchAppointment
     var onComplete: () -> Void
     var onOpenTimer: () -> Void
+    
+    @EnvironmentObject var appointmentsVM: WatchAppointmentsViewModel
+    @State private var showingCompleteConfirm = false
+    
+    private var appointment: WatchAppointment {
+        appointmentsVM.appointments.first(where: { $0.id == appointmentId }) ?? initialAppointment
+    }
+    
+    private var statusText: String {
+        if appointment.isCompleted { return "Completato" }
+        if appointment.isCancelled { return "Annullato" }
+        if appointment.isPending { return "In Attesa" }
+        return "Confermato"
+    }
+    
+    private var statusColor: Color {
+        if appointment.isCompleted { return .green }
+        if appointment.isCancelled { return .red }
+        if appointment.isPending { return .orange }
+        return .blue
+    }
     
     var body: some View {
         ScrollView {
@@ -16,7 +38,7 @@ struct WatchAppointmentDetailView: View {
                     
                     Text(appointment.serviceName)
                         .font(.caption)
-                        .foregroundStyle(.pink)
+                        .foregroundStyle(Color.accentColor)
                 }
                 
                 Divider()
@@ -28,20 +50,20 @@ struct WatchAppointmentDetailView: View {
                     
                     Spacer()
                     
-                    Text(appointment.isCompleted ? "Completato" : (appointment.isPending ? "In Attesa" : "Confermato"))
+                    Text(statusText)
                         .font(.caption2.bold())
-                        .foregroundStyle(appointment.isCompleted ? .green : .blue)
+                        .foregroundStyle(statusColor)
                 }
                 
-                // Allergies Alert
+                // Allergies Alert (unified semantic red across Watch & iOS)
                 if appointment.hasAllergies, let allergies = appointment.allergies {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 4) {
                             Image(systemName: "exclamationmark.triangle.fill")
                             Text("ATTENZIONE ALLERGIE")
                         }
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.yellow)
+                        .font(.caption2.bold())
+                        .foregroundStyle(.red)
                         
                         Text(allergies)
                             .font(.caption2)
@@ -49,7 +71,7 @@ struct WatchAppointmentDetailView: View {
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.yellow.opacity(0.15))
+                    .background(Color.red.opacity(0.18))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 
@@ -57,7 +79,7 @@ struct WatchAppointmentDetailView: View {
                 if let notes = appointment.notes, !notes.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NOTE")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.caption2.bold())
                             .foregroundStyle(.secondary)
                         Text(notes)
                             .font(.caption2)
@@ -66,9 +88,11 @@ struct WatchAppointmentDetailView: View {
                 }
                 
                 // Actions
-                if !appointment.isCompleted {
+                if !appointment.isCompleted && !appointment.isCancelled {
                     VStack(spacing: 6) {
-                        Button(action: onComplete) {
+                        Button {
+                            showingCompleteConfirm = true
+                        } label: {
                             HStack {
                                 Image(systemName: "checkmark.circle.fill")
                                 Text("Segna Completato")
@@ -86,7 +110,7 @@ struct WatchAppointmentDetailView: View {
                             .font(.caption.bold())
                             .frame(maxWidth: .infinity)
                         }
-                        .tint(.purple)
+                        .tint(Color.accentColor)
                     }
                     .padding(.top, 4)
                 }
@@ -94,5 +118,17 @@ struct WatchAppointmentDetailView: View {
             .padding(.horizontal)
         }
         .navigationTitle("Dettaglio")
+        .confirmationDialog(
+            "Completare il trattamento?",
+            isPresented: $showingCompleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Segna Completato") {
+                onComplete()
+            }
+            Button("Annulla", role: .cancel) { }
+        } message: {
+            Text("Vuoi segnare come completato l'appuntamento di \(appointment.clientName)?")
+        }
     }
 }

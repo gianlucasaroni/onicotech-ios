@@ -104,27 +104,27 @@ struct TaxCalculationResult {
     var effectiveTaxBurdenPercent: Double
     
     var formattedGross: String {
-        String(format: "€%.2f", Double(grossAmountCents) / 100.0)
+        CurrencyFormatting.euros(fromCents: grossAmountCents)
     }
     
     var formattedNet: String {
-        String(format: "€%.2f", Double(netAmountCents) / 100.0)
+        CurrencyFormatting.euros(fromCents: netAmountCents)
     }
     
     var formattedSuggestedRounded: String {
-        String(format: "€%.2f", Double(suggestedPriceRounded5Cents) / 100.0)
+        CurrencyFormatting.euros(fromCents: suggestedPriceRounded5Cents)
     }
     
     var formattedInps: String {
-        String(format: "€%.2f", Double(inpsContributionsCents) / 100.0)
+        CurrencyFormatting.euros(fromCents: inpsContributionsCents)
     }
     
     var formattedTax: String {
-        String(format: "€%.2f", Double(taxAmountCents) / 100.0)
+        CurrencyFormatting.euros(fromCents: taxAmountCents)
     }
     
     var formattedMaterials: String {
-        String(format: "€%.2f", Double(materialCostCents) / 100.0)
+        CurrencyFormatting.euros(fromCents: materialCostCents)
     }
 }
 

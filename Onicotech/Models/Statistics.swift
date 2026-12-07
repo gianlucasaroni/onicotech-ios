@@ -29,8 +29,7 @@ struct TopSpender: Codable, Identifiable {
     }
     
     var formattedSpend: String {
-        let value = totalSpend / 100.0
-        return String(format: "€%.2f", value)
+        CurrencyFormatting.euros(fromCents: Int(totalSpend.rounded()))
     }
 }
 
@@ -58,21 +57,17 @@ struct MonthlyRevenue: Codable, Identifiable {
     var id: String { month }
     
     var formattedRevenue: String {
-        return String(format: "€%.0f", revenue / 100.0)
+        CurrencyFormatting.wholeEuros(fromCents: Int(revenue.rounded()))
     }
     
     // Helper to get Date object
     var date: Date? {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM"
-        return formatter.date(from: month)
+        DateFormatting.yearMonthFormatter.date(from: month)
     }
     
     var monthName: String {
         guard let d = date else { return month }
-        let f = DateFormatter()
-        f.dateFormat = "MMM"
-        return f.string(from: d)
+        return DateFormatting.shortMonthFormatter.string(from: d)
     }
 }
 
@@ -94,15 +89,15 @@ public struct StaffPerformance: Codable, Identifiable, Hashable {
     public let salonNetRevenue: Int64
     
     public var formattedServiceRevenue: String {
-        String(format: "€%.2f", Double(serviceRevenue) / 100.0)
+        CurrencyFormatting.euros(fromCents: Int(serviceRevenue))
     }
     
     public var formattedTotalEarned: String {
-        String(format: "€%.2f", Double(totalCommissionEarned) / 100.0)
+        CurrencyFormatting.euros(fromCents: Int(totalCommissionEarned))
     }
     
     public var formattedNetRevenue: String {
-        String(format: "€%.2f", Double(salonNetRevenue) / 100.0)
+        CurrencyFormatting.euros(fromCents: Int(salonNetRevenue))
     }
 }
 

@@ -25,6 +25,21 @@ struct AppointmentFormView: View {
     // Client Search State
     @State private var clientSearchText = ""
     @State private var showingClientPickerSheet = false
+    @State private var showingInlineCreateClient = false
+    @State private var inlineClientViewModel = ClientViewModel()
+    
+    // Non-destructive Prefill Undo State
+    @State private var prefillSnapshot: PrefillSnapshot? = nil
+    @State private var showPrefillBanner = false
+    @State private var formLoadErrorMessage: String? = nil
+    @State private var showFormLoadError = false
+    
+    private struct PrefillSnapshot {
+        let serviceIds: Set<UUID>
+        let staffMemberId: UUID?
+        let promotionId: UUID?
+        let notes: String
+    }
     
     // Data sources
     @State private var clients: [Client] = []
@@ -125,59 +140,82 @@ struct AppointmentFormView: View {
                         
                         Section("Cliente") {
                             if clients.isEmpty {
-                                Text("Nessun cliente disponibile")
-                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Nessun cliente disponibile")
+                                        .foregroundStyle(.secondary)
+                                    Button {
+                                        showingInlineCreateClient = true
+                                    } label: {
+                                        Label("Crea nuovo cliente", systemImage: "person.badge.plus")
+                                            .font(.subheadline.weight(.semibold))
+                                    }
+                                }
                             } else if preselectedClientId != nil, let client = clients.first(where: { $0.id == preselectedClientId }) {
                                 // Client is pre-selected and locked
-                                HStack {
-                                    Label(client.fullName, systemImage: "person.fill")
-                                    Spacer()
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(.green)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Label(client.fullName, systemImage: "person.fill")
+                                        Spacer()
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(.green)
+                                    }
+                                    if let allergies = client.allergies, !allergies.isEmpty {
+                                        allergyBadgeView(allergies: allergies)
+                                    }
                                 }
                             } else {
                                 if let selectedClientId, let client = clients.first(where: { $0.id == selectedClientId }) {
                                     // Selected client card
-                                    HStack(spacing: 12) {
-                                        ZStack {
-                                            Circle()
-                                                .fill(Color.blue.opacity(0.14))
-                                                .frame(width: 36, height: 36)
-                                            Text(client.initials)
-                                                .font(.system(size: 13, weight: .bold))
-                                                .foregroundStyle(.blue)
-                                        }
-                                        
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(client.fullName)
-                                                .font(.body.weight(.semibold))
-                                                .foregroundStyle(.primary)
-                                            if let phone = client.phone, !phone.isEmpty {
-                                                Text(phone)
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(spacing: 12) {
+                                            ZStack {
+                                                Circle()
+                                                    .fill(Color.accentColor.opacity(0.14))
+                                                    .frame(width: 36, height: 36)
+                                                Text(client.initials)
+                                                    .font(.caption.bold())
+                                                    .foregroundStyle(Color.accentColor)
                                             }
+                                            
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(client.fullName)
+                                                    .font(.body.weight(.semibold))
+                                                    .foregroundStyle(.primary)
+                                                if let phone = client.phone, !phone.isEmpty {
+                                                    Text(phone)
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                            
+                                            Spacer()
+                                            
+                                            Button("Cambia") {
+                                                showingClientPickerSheet = true
+                                            }
+                                            .font(.subheadline.bold())
+                                            .foregroundStyle(Color.accentColor)
+                                            .buttonStyle(.borderless)
+                                            
+                                            Button {
+                                                self.selectedClientId = nil
+                                                self.clientSearchText = ""
+                                                self.showPrefillBanner = false
+                                                self.prefillSnapshot = nil
+                                            } label: {
+                                                Image(systemName: "xmark.circle.fill")
+                                                    .font(.body)
+                                                    .foregroundStyle(.secondary.opacity(0.7))
+                                                    .frame(minWidth: 36, minHeight: 36)
+                                                    .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.borderless)
+                                            .accessibilityLabel("Rimuovi cliente selezionato")
                                         }
                                         
-                                        Spacer()
-                                        
-                                        Button("Cambia") {
-                                            showingClientPickerSheet = true
+                                        if let allergies = client.allergies, !allergies.isEmpty {
+                                            allergyBadgeView(allergies: allergies)
                                         }
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(.blue)
-                                        .buttonStyle(.borderless)
-                                        
-                                        Button {
-                                            self.selectedClientId = nil
-                                            self.clientSearchText = ""
-                                        } label: {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .font(.body)
-                                                .foregroundStyle(.secondary.opacity(0.7))
-                                        }
-                                        .buttonStyle(.borderless)
-                                        .accessibilityLabel("Rimuovi cliente selezionato")
                                     }
                                     .padding(.vertical, 2)
                                 } else {
@@ -188,7 +226,9 @@ struct AppointmentFormView: View {
                                             .font(.subheadline)
                                         
                                         TextField("Cerca cliente per nome o telefono...", text: $clientSearchText)
+                                            #if os(iOS)
                                             .textInputAutocapitalization(.words)
+                                            #endif
                                             .autocorrectionDisabled()
                                         
                                         if !clientSearchText.isEmpty {
@@ -199,6 +239,7 @@ struct AppointmentFormView: View {
                                                     .foregroundStyle(.secondary.opacity(0.7))
                                             }
                                             .buttonStyle(.plain)
+                                            .accessibilityLabel("Cancella ricerca")
                                         }
                                     }
                                     .padding(.vertical, 2)
@@ -207,10 +248,20 @@ struct AppointmentFormView: View {
                                     if !clientSearchText.isEmpty {
                                         let matches = filteredInlineClients
                                         if matches.isEmpty {
-                                            Text("Nessun cliente corrisponde a \"\(clientSearchText)\"")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .padding(.vertical, 2)
+                                            VStack(alignment: .leading, spacing: 8) {
+                                                Text("Nessun cliente corrisponde a \"\(clientSearchText)\"")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                Button {
+                                                    showingInlineCreateClient = true
+                                                } label: {
+                                                    Label("Crea nuovo cliente", systemImage: "person.badge.plus")
+                                                        .font(.subheadline.weight(.semibold))
+                                                        .foregroundStyle(Color.accentColor)
+                                                }
+                                                .buttonStyle(.plain)
+                                            }
+                                            .padding(.vertical, 2)
                                         } else {
                                             ForEach(matches.prefix(5)) { client in
                                                 Button {
@@ -221,11 +272,11 @@ struct AppointmentFormView: View {
                                                     HStack(spacing: 10) {
                                                         ZStack {
                                                             Circle()
-                                                                .fill(Color.blue.opacity(0.12))
+                                                                .fill(Color.accentColor.opacity(0.12))
                                                                 .frame(width: 30, height: 30)
                                                             Text(client.initials)
-                                                                .font(.system(size: 11, weight: .bold))
-                                                                .foregroundStyle(.blue)
+                                                                .font(.caption2.bold())
+                                                                .foregroundStyle(Color.accentColor)
                                                         }
                                                         
                                                         VStack(alignment: .leading, spacing: 1) {
@@ -243,7 +294,7 @@ struct AppointmentFormView: View {
                                                         
                                                         Image(systemName: "plus.circle")
                                                             .font(.subheadline)
-                                                            .foregroundStyle(.blue)
+                                                            .foregroundStyle(Color.accentColor)
                                                     }
                                                     .contentShape(Rectangle())
                                                 }
@@ -258,25 +309,25 @@ struct AppointmentFormView: View {
                                                     HStack {
                                                         Text("Vedi tutti i \(matches.count) risultati...")
                                                             .font(.caption.bold())
-                                                            .foregroundStyle(.blue)
+                                                            .foregroundStyle(Color.accentColor)
                                                         Spacer()
                                                         Image(systemName: "chevron.right")
                                                             .font(.caption2)
-                                                            .foregroundStyle(.blue)
+                                                            .foregroundStyle(Color.accentColor)
                                                     }
                                                 }
                                                 .buttonStyle(.plain)
                                             }
                                         }
                                     } else {
-                                        // Browse all button
+                                        // Browse all or create inline
                                         Button {
                                             showingClientPickerSheet = true
                                         } label: {
                                             HStack {
                                                 Text("Sfoglia tutti i clienti (\(clients.count))")
                                                     .font(.subheadline)
-                                                    .foregroundStyle(.blue)
+                                                    .foregroundStyle(Color.accentColor)
                                                 Spacer()
                                                 Image(systemName: "chevron.right")
                                                     .font(.caption)
@@ -287,6 +338,25 @@ struct AppointmentFormView: View {
                                         .buttonStyle(.plain)
                                     }
                                 }
+                            }
+                            
+                            if showPrefillBanner {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "sparkles")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.accentColor)
+                                    Text("Servizi precompilati dall'ultimo appuntamento")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Annulla") {
+                                        undoPrefill()
+                                    }
+                                    .font(.caption.bold())
+                                    .foregroundStyle(Color.accentColor)
+                                    .buttonStyle(.borderless)
+                                }
+                                .padding(.vertical, 2)
                             }
                         }
                         
@@ -342,8 +412,9 @@ struct AppointmentFormView: View {
                                             Text("Subtotale:")
                                                 .foregroundStyle(.secondary)
                                             Spacer()
-                                            Text(String(format: "€%.2f", Double(total) / 100.0))
+                                            Text(CurrencyFormatting.euros(fromCents: total))
                                                 .strikethrough(discountAmount > 0)
+                                                .monospacedDigit()
                                         }
                                         
                                         if discountAmount > 0 {
@@ -351,8 +422,9 @@ struct AppointmentFormView: View {
                                                 Text("Sconto:")
                                                     .foregroundStyle(.green)
                                                 Spacer()
-                                                Text(String(format: "-€%.2f", Double(discountAmount) / 100.0))
+                                                Text(CurrencyFormatting.negativeDiscount(fromCents: discountAmount))
                                                     .foregroundStyle(.green)
+                                                    .monospacedDigit()
                                             }
                                         }
                                         
@@ -360,9 +432,10 @@ struct AppointmentFormView: View {
                                             Text("Totale:")
                                                 .fontWeight(.medium)
                                             Spacer()
-                                            Text(String(format: "€%.2f · %d min", Double(finalPrice) / 100.0, totalDuration))
+                                            Text("\(CurrencyFormatting.euros(fromCents: finalPrice)) · \(totalDuration) min")
                                                 .fontWeight(.medium)
-                                                .foregroundStyle(.blue)
+                                                .foregroundStyle(Color.accentColor)
+                                                .monospacedDigit()
                                         }
                                     }
                                     .font(.subheadline)
@@ -439,11 +512,33 @@ struct AppointmentFormView: View {
             } message: {
                 Text(viewModel.errorMessage ?? "Si è verificato un errore sconosciuto")
             }
+            .alert("Errore Caricamento", isPresented: $showFormLoadError) {
+                Button("Riprova") {
+                    Task { await loadFormData() }
+                }
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(formLoadErrorMessage ?? "Impossibile caricare clienti e servizi.")
+            }
             .task {
                 await loadFormData()
             }
             .sheet(isPresented: $showingClientPickerSheet) {
-                ClientPickerSheet(clients: clients, selectedClientId: $selectedClientId)
+                ClientPickerSheet(
+                    clients: clients,
+                    selectedClientId: $selectedClientId,
+                    onClientCreated: { created in
+                        clients.insert(created, at: 0)
+                        selectedClientId = created.id
+                    }
+                )
+            }
+            .sheet(isPresented: $showingInlineCreateClient) {
+                ClientFormView(viewModel: inlineClientViewModel) { created in
+                    clients.insert(created, at: 0)
+                    selectedClientId = created.id
+                    clientSearchText = ""
+                }
             }
             .interactiveDismissDisabled(isSaving)
         }
@@ -464,7 +559,8 @@ struct AppointmentFormView: View {
             services = try await fetchServices
             promotions = try await fetchPromotions
         } catch {
-            // Silently handle — the empty state UI will guide the user
+            formLoadErrorMessage = error.localizedDescription
+            showFormLoadError = true
         }
         
         // Populate form if editing
@@ -561,33 +657,82 @@ struct AppointmentFormView: View {
         }
     }
     
-    // Watch for client selection change to auto-apply promotion and prefill from last appointment
+    private func allergyBadgeView(allergies: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption2)
+                .foregroundStyle(Color.allergyAlert)
+            Text("Allergie: \(allergies)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.allergyAlert)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.allergyAlert.opacity(0.1))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+    
+    private func undoPrefill() {
+        guard let snapshot = prefillSnapshot else { return }
+        Haptics.play(.selection)
+        selectedServiceIds = snapshot.serviceIds
+        selectedStaffMemberId = snapshot.staffMemberId
+        selectedPromotionId = snapshot.promotionId
+        notes = snapshot.notes
+        showPrefillBanner = false
+        prefillSnapshot = nil
+    }
+    
+    // Watch for client selection change to auto-apply promotion and non-destructively prefill from last appointment
     func onClientChange(newClientId: UUID?) {
         guard appointment == nil else { return } // Only auto-apply for new appointments
+        showPrefillBanner = false
+        prefillSnapshot = nil
         
         if let clientId = newClientId,
            let client = clients.first(where: { $0.id == clientId }) {
             let validPromos = promotions.filter { p in
                 client.promotionIds.contains(p.id)
             }
-            selectedPromotionId = validPromos.max(by: { $0.discountPercent < $1.discountPercent })?.id
+            let bestClientPromoId = validPromos.max(by: { $0.discountPercent < $1.discountPercent })?.id
+            if selectedPromotionId == nil {
+                selectedPromotionId = bestClientPromoId
+            }
             
-            // Prefill from last completed appointment
+            // Non-destructive prefill from last completed appointment
             Task {
                 if let prefill = try? await APIClient.shared.getLastAppointmentForClient(clientId: clientId) {
                     await MainActor.run {
                         guard self.selectedClientId == clientId else { return }
-                        if !prefill.serviceIds.isEmpty {
+                        let hadNothingSelected = selectedServiceIds.isEmpty
+                        let snapshot = PrefillSnapshot(
+                            serviceIds: selectedServiceIds,
+                            staffMemberId: selectedStaffMemberId,
+                            promotionId: selectedPromotionId,
+                            notes: notes
+                        )
+                        var appliedSomething = false
+                        
+                        if hadNothingSelected && !prefill.serviceIds.isEmpty {
                             selectedServiceIds = Set(prefill.serviceIds)
+                            appliedSomething = true
                         }
-                        if let staffId = prefill.staffMemberId {
+                        if selectedStaffMemberId == nil, let staffId = prefill.staffMemberId {
                             selectedStaffMemberId = staffId
+                            appliedSomething = true
                         }
-                        if let promoId = prefill.promotionId {
+                        if selectedPromotionId == nil, let promoId = prefill.promotionId {
                             selectedPromotionId = promoId
+                            appliedSomething = true
                         }
-                        if let notes = prefill.notes, !notes.isEmpty {
-                            self.notes = notes
+                        if notes.isEmpty, let prefillNotes = prefill.notes, !prefillNotes.isEmpty {
+                            self.notes = prefillNotes
+                            appliedSomething = true
+                        }
+                        
+                        if appliedSomething {
+                            self.prefillSnapshot = snapshot
+                            self.showPrefillBanner = true
                         }
                     }
                 }
@@ -651,8 +796,12 @@ struct AppointmentFormView: View {
 struct ClientPickerSheet: View {
     let clients: [Client]
     @Binding var selectedClientId: UUID?
+    var onClientCreated: ((Client) -> Void)? = nil
+    
     @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""
+    @State private var showingCreateClient = false
+    @State private var createClientVM = ClientViewModel()
     
     private var filteredClients: [Client] {
         let query = searchText.trimmingCharacters(in: .whitespaces)
@@ -669,6 +818,19 @@ struct ClientPickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if onClientCreated != nil {
+                    Section {
+                        Button {
+                            Haptics.play(.light)
+                            showingCreateClient = true
+                        } label: {
+                            Label("Crea nuovo cliente", systemImage: "person.badge.plus")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
+                
                 ForEach(filteredClients) { client in
                     Button {
                         Haptics.play(.selection)
@@ -678,11 +840,11 @@ struct ClientPickerSheet: View {
                         HStack(spacing: 12) {
                             ZStack {
                                 Circle()
-                                    .fill(Color.blue.opacity(0.14))
+                                    .fill(Color.accentColor.opacity(0.14))
                                     .frame(width: 38, height: 38)
                                 Text(client.initials)
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(.blue)
+                                    .font(.caption.bold())
+                                    .foregroundStyle(Color.accentColor)
                             }
                             
                             VStack(alignment: .leading, spacing: 2) {
@@ -702,7 +864,7 @@ struct ClientPickerSheet: View {
                             if selectedClientId == client.id {
                                 Image(systemName: "checkmark")
                                     .font(.subheadline.bold())
-                                    .foregroundStyle(.blue)
+                                    .foregroundStyle(Color.accentColor)
                             }
                         }
                         .padding(.vertical, 2)
@@ -714,18 +876,32 @@ struct ClientPickerSheet: View {
             .listStyle(.plain)
             .navigationTitle("Seleziona Cliente")
             .inlineNavigationTitle()
+            #if os(iOS)
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),
                 prompt: "Cerca per nome, telefono o email..."
             )
+            #else
+            .searchable(
+                text: $searchText,
+                prompt: "Cerca per nome, telefono o email..."
+            )
+            #endif
             .overlay {
                 if filteredClients.isEmpty && !clients.isEmpty {
-                    ContentUnavailableView(
-                        "Nessun cliente trovato",
-                        systemImage: "magnifyingglass",
-                        description: Text("Nessun cliente corrisponde a \"\(searchText)\"")
-                    )
+                    ContentUnavailableView {
+                        Label("Nessun cliente trovato", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("Nessun cliente corrisponde a \"\(searchText)\"")
+                    } actions: {
+                        if onClientCreated != nil {
+                            Button("Crea nuovo cliente") {
+                                showingCreateClient = true
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
                 }
             }
             .toolbar {
@@ -733,6 +909,23 @@ struct ClientPickerSheet: View {
                     Button("Chiudi") {
                         dismiss()
                     }
+                }
+                if onClientCreated != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            showingCreateClient = true
+                        } label: {
+                            Image(systemName: "person.badge.plus")
+                        }
+                        .accessibilityLabel("Crea nuovo cliente")
+                    }
+                }
+            }
+            .sheet(isPresented: $showingCreateClient) {
+                ClientFormView(viewModel: createClientVM) { created in
+                    onClientCreated?(created)
+                    selectedClientId = created.id
+                    dismiss()
                 }
             }
         }

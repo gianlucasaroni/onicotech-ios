@@ -19,6 +19,7 @@ struct ClientListView: View {
     @State private var searchText = ""
     @EnvironmentObject var salonManager: SalonManager
     @Environment(\.commandPaletteState) private var commandPaletteState
+    @Environment(\.navigationRouter) private var router
     
     var filteredClients: [Client] {
         if searchText.isEmpty {
@@ -78,13 +79,14 @@ struct ClientListView: View {
                         } label: {
                             Text("\(days / 7)+ sett (\(days)gg)")
                                 .font(.caption.bold())
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 36)
                                 .background(selectedDaysThreshold == days ? Color.orange.opacity(0.2) : Color.secondary.opacity(0.12))
                                 .foregroundStyle(selectedDaysThreshold == days ? Color.orange : Color.primary)
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selectedDaysThreshold == days ? [.isSelected] : [])
                     }
                     Spacer()
                 }
@@ -103,6 +105,9 @@ struct ClientListView: View {
         .navigationTitle("Clienti")
         .searchable(text: $searchText, prompt: selectedTab == .all ? "Cerca cliente" : "Cerca cliente o trattamento")
         .toolbar {
+            ToolbarItem(placement: .automatic) {
+                CommandPaletteToolbarButton()
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     Haptics.play(.light)
@@ -116,7 +121,11 @@ struct ClientListView: View {
         .sheet(isPresented: $showingAddSheet) {
             ClientFormView(viewModel: viewModel)
         }
-        .sheet(isPresented: $showingAppointmentSheet) {
+        .sheet(isPresented: $showingAppointmentSheet, onDismiss: {
+            Task {
+                await viewModel.loadRecallClients(days: selectedDaysThreshold)
+            }
+        }) {
             if let client = selectedClientForAppointment {
                 AppointmentFormView(
                     viewModel: AppointmentViewModel(),
@@ -148,22 +157,24 @@ struct ClientListView: View {
             Text(viewModel.errorMessage ?? "Errore sconosciuto")
         }
         .task {
+            if let pendingSearch = router?.pendingClientSearch, !pendingSearch.isEmpty {
+                searchText = pendingSearch
+                router?.pendingClientSearch = nil
+            }
             await viewModel.loadAll(days: selectedDaysThreshold)
-            configureCommandPalette()
+            commandPaletteState?.updateClients(viewModel.clients)
         }
-    }
-    
-    private func configureCommandPalette() {
-        commandPaletteState?.setSalonManager(salonManager)
-        commandPaletteState?.updateClients(viewModel.clients)
-        
-        commandPaletteState?.onNewClient = {
-            showingAddSheet = true
+        .onChange(of: router?.pendingClientSearch) { _, newValue in
+            if let pending = newValue, !pending.isEmpty {
+                selectedTab = .all
+                searchText = pending
+                router?.pendingClientSearch = nil
+            }
         }
-        
-        commandPaletteState?.onNavigateClients = { search, _ in
-            if let search = search {
-                self.searchText = search
+        .onChange(of: router?.refreshTick ?? 0) { _, _ in
+            Task {
+                await viewModel.loadAll(days: selectedDaysThreshold)
+                commandPaletteState?.updateClients(viewModel.clients)
             }
         }
     }
@@ -192,7 +203,16 @@ struct ClientListView: View {
                                     selectedClientForAppointment = client
                                     showingAppointmentSheet = true
                                 } label: {
-                                    Label("Aggiungi Appuntamento", systemImage: "calendar.badge.plus")
+                                    Label("Nuovo Appuntamento", systemImage: "calendar.badge.plus")
+                                }
+                                
+                                Divider()
+                                
+                                Button(role: .destructive) {
+                                    clientToDelete = client
+                                    showingDeleteAlert = true
+                                } label: {
+                                    Label("Elimina Cliente", systemImage: "trash")
                                 }
                             }
                     }
@@ -250,8 +270,11 @@ struct ClientListView: View {
                             }
                             .tint(.purple)
                             
-                            if let phone = item.client.phone, !phone.isEmpty, item.client.isPhoneMasked != true {
-                                Link(destination: whatsappURL(for: item)) {
+                            if let phone = item.client.phone,
+                               !phone.isEmpty,
+                               item.client.isPhoneMasked != true,
+                               let waURL = ContactURLHelper.recallWhatsAppURL(for: item) {
+                                Link(destination: waURL) {
                                     Label("WhatsApp", systemImage: "message.fill")
                                 }
                                 .tint(.green)
@@ -266,6 +289,23 @@ struct ClientListView: View {
                                 Label("Elimina", systemImage: "trash")
                             }
                         }
+                        .contextMenu {
+                            Button {
+                                selectedClientForAppointment = item.client
+                                showingAppointmentSheet = true
+                            } label: {
+                                Label("Prenota Appuntamento", systemImage: "calendar.badge.plus")
+                            }
+                            
+                            Divider()
+                            
+                            Button(role: .destructive) {
+                                clientToDelete = item.client
+                                showingDeleteAlert = true
+                            } label: {
+                                Label("Elimina Cliente", systemImage: "trash")
+                            }
+                        }
                     }
                 } header: {
                     Text("\(filteredRecallClients.count) clienti da ricontattare (senza appuntamenti futuri)")
@@ -278,19 +318,6 @@ struct ClientListView: View {
                 Haptics.play(.success)
             }
         }
-    }
-    
-    private func whatsappURL(for item: ClientRecall) -> URL {
-        guard let phone = item.client.phone, !phone.isEmpty else {
-            return URL(string: "https://api.whatsapp.com/send")!
-        }
-        let clean = phone.components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
-        let finalPhone = clean.count <= 10 ? "39\(clean)" : clean
-        let servicesStr = item.lastServices.isEmpty ? "" : " (\(item.lastServices.joined(separator: ", ")))"
-        let weeksStr = item.weeksSinceLastAppointment > 1 ? "\(item.weeksSinceLastAppointment) settimane" : "3 settimane"
-        let msg = "Ciao \(item.client.firstName)! ✨ Sono passate circa \(weeksStr) dal tuo ultimo trattamento unghie\(servicesStr).\nLe tue unghie sono pronte per il refill? Se vuoi fissare il tuo prossimo appuntamento prima che l'agenda si riempia, scrivimi pure qui quando ti farebbe comodo! 💅"
-        let encoded = msg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        return URL(string: "https://api.whatsapp.com/send?phone=\(finalPhone)&text=\(encoded)") ?? URL(string: "https://api.whatsapp.com/send?phone=\(finalPhone)")!
     }
 }
 
@@ -309,24 +336,8 @@ struct ClientRecallRowView: View {
         }
     }
     
-    private func cleanPhoneNumber(_ phone: String) -> String {
-        return phone.components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
-    }
-    
-    private var whatsappURL: URL {
-        guard let phone = item.client.phone, !phone.isEmpty else {
-            return URL(string: "https://api.whatsapp.com/send")!
-        }
-        let clean = cleanPhoneNumber(phone)
-        let finalPhone = clean.count <= 10 ? "39\(clean)" : clean
-        
-        let servicesStr = item.lastServices.isEmpty ? "" : " (\(item.lastServices.joined(separator: ", ")))"
-        let weeksStr = item.weeksSinceLastAppointment > 1 ? "\(item.weeksSinceLastAppointment) settimane" : "3 settimane"
-        
-        let msg = "Ciao \(item.client.firstName)! ✨ Sono passate circa \(weeksStr) dal tuo ultimo trattamento unghie\(servicesStr).\nLe tue unghie sono pronte per il refill? Se vuoi fissare il tuo prossimo appuntamento prima che l'agenda si riempia, scrivimi pure qui quando ti farebbe comodo! 💅"
-        
-        let encoded = msg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        return URL(string: "https://api.whatsapp.com/send?phone=\(finalPhone)&text=\(encoded)") ?? URL(string: "https://api.whatsapp.com/send?phone=\(finalPhone)")!
+    private var whatsappURL: URL? {
+        ContactURLHelper.recallWhatsAppURL(for: item)
     }
     
     var body: some View {
@@ -408,7 +419,7 @@ struct ClientRecallRowView: View {
                 Image(systemName: "calendar")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                Text("Ultimo: \(item.lastAppointmentDate)")
+                Text("Ultimo: \(DateFormatting.italianDate(from: item.lastAppointmentDate))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 
@@ -430,26 +441,27 @@ struct ClientRecallRowView: View {
                             Text("WhatsApp (Protetto)")
                                 .font(.caption.bold())
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
                         .background(Color.secondary.opacity(0.15))
                         .foregroundStyle(.secondary)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
-                    } else {
-                        Link(destination: whatsappURL) {
+                    } else if let waURL = whatsappURL {
+                        Link(destination: waURL) {
                             HStack(spacing: 4) {
                                 Image(systemName: "message.fill")
                                     .font(.caption2)
                                 Text("WhatsApp Recall")
                                     .font(.caption.bold())
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.green)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(Color.ctaGreen)
                             .foregroundStyle(.white)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Invia messaggio WhatsApp a \(item.client.fullName)")
                     }
                 }
                 
@@ -463,13 +475,14 @@ struct ClientRecallRowView: View {
                         Text("Prenota")
                             .font(.caption.bold())
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.purple.opacity(0.15))
-                    .foregroundStyle(.purple)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(Color.accentColor.opacity(0.15))
+                    .foregroundStyle(Color.accentColor)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Prenota appuntamento per \(item.client.fullName)")
                 
                 Spacer()
             }

@@ -61,15 +61,15 @@ struct ProductFormView: View {
                             .foregroundStyle(.secondary)
                     }
                     
-                    if let priceVal = Double(priceEurosText.replacingOccurrences(of: ",", with: ".")),
-                       let costVal = Double(costEurosText.replacingOccurrences(of: ",", with: ".")),
-                       priceVal > 0 {
-                        let marginEuro = priceVal - costVal
-                        let marginPercent = (marginEuro / priceVal) * 100.0
+                    if let priceCents = CurrencyFormatting.cents(from: priceEurosText),
+                       let costCents = CurrencyFormatting.cents(from: costEurosText),
+                       priceCents > 0 {
+                        let marginCents = priceCents - costCents
+                        let marginPercent = (Double(marginCents) / Double(priceCents)) * 100.0
                         HStack {
                             Text("Margine Stimato")
                             Spacer()
-                            Text(String(format: "+%.2f € (%.0f%%)", marginEuro, marginPercent))
+                            Text("\(marginCents >= 0 ? "+" : "")\(CurrencyFormatting.euros(fromCents: marginCents)) (\(String(format: "%.0f%%", marginPercent)))")
                                 .font(.callout.weight(.semibold))
                                 .foregroundStyle(marginPercent > 40 ? .green : .blue)
                         }
@@ -143,8 +143,8 @@ struct ProductFormView: View {
                     brand = p.brand ?? ""
                     category = p.category
                     barcode = p.barcode ?? ""
-                    priceEurosText = String(format: "%.2f", Double(p.price) / 100.0)
-                    costEurosText = String(format: "%.2f", Double(p.cost) / 100.0)
+                    priceEurosText = CurrencyFormatting.editableInput(fromCents: p.price)
+                    costEurosText = CurrencyFormatting.editableInput(fromCents: p.cost)
                     minStockAlertText = "\(p.minStockAlert)"
                     showInOnlineBooking = p.showInOnlineBooking ?? false
                 } else {
@@ -153,17 +153,21 @@ struct ProductFormView: View {
                     }
                 }
             }
+            .alert("Errore", isPresented: $viewModel.showError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(viewModel.errorMessage ?? "Impossibile salvare il prodotto.")
+            }
+            .interactiveDismissDisabled(isSubmitting)
         }
     }
     
     private func submitForm() async {
         isSubmitting = true
         
-        let priceDouble = Double(priceEurosText.replacingOccurrences(of: ",", with: ".")) ?? 0.0
-        let costDouble = Double(costEurosText.replacingOccurrences(of: ",", with: ".")) ?? 0.0
-        let priceCents = Int(round(priceDouble * 100))
-        let costCents = Int(round(costDouble * 100))
-        let minAlert = Int(minStockAlertText) ?? 3
+        let priceCents = max(0, CurrencyFormatting.cents(from: priceEurosText) ?? 0)
+        let costCents = max(0, CurrencyFormatting.cents(from: costEurosText) ?? 0)
+        let minAlert = max(0, Int(minStockAlertText) ?? 3)
         
         if let p = productToEdit {
             let req = UpdateProductRequest(

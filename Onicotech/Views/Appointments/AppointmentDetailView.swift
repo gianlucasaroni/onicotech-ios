@@ -17,8 +17,29 @@ struct AppointmentDetailView: View {
     
     @State private var detailedAppointment: Appointment?
     @State private var salonStaff: [SalonMember] = []
+    @State private var clientViewModel = ClientViewModel()
     @State private var showingCancelConfirm = false
     @State private var showingRejectConfirm = false
+    @State private var showingCheckoutSheet = false
+    @State private var showEditSheet = false
+    @State private var localErrorMessage: String? = nil
+    @State private var showLocalError = false
+    
+    // Photos & Before/After upload state
+    @State private var photos: [Photo] = []
+    @State private var selectedPhoto: Photo?
+    @State private var photoToDelete: Photo?
+    @State private var showingDeletePhotoConfirm = false
+    @State private var selectedPhotoType: String = "after"
+    @State private var showSourcePicker = false
+    @State private var showGallery = false
+    @State private var showCamera = false
+    #if os(iOS)
+    @State private var inputImage: UIImage?
+    #else
+    @State private var inputImageData: Data?
+    #endif
+    @State private var isUploading = false
     
     private var appointment: Appointment {
         if let detailed = detailedAppointment {
@@ -41,29 +62,16 @@ struct AppointmentDetailView: View {
     }
     
     var statusColor: Color {
-        switch appointment.status {
-        case .scheduled: return .blue
-        case .pending: return .orange
-        case .completed: return .green
-        case .rescheduled: return .purple
-        case .cancelled: return .red
-        case .expired: return .gray
-        case .none: return .gray
-        }
+        appointment.status?.semanticColor ?? .gray
     }
     
-    @State private var showEditSheet = false
-    @State private var photos: [Photo] = []
-    @State private var selectedPhoto: Photo?
-    @State private var showSourcePicker = false
-    @State private var showGallery = false
-    @State private var showCamera = false
-    #if os(iOS)
-    @State private var inputImage: UIImage?
-    #else
-    @State private var inputImageData: Data?
-    #endif
-    @State private var isUploading = false
+    private var hasServices: Bool {
+        !(appointment.services?.isEmpty ?? true)
+    }
+    
+    private var hasProducts: Bool {
+        !(appointment.products?.isEmpty ?? true)
+    }
 
     var body: some View {
         List {
@@ -119,11 +127,22 @@ struct AppointmentDetailView: View {
                         Label("Stato", systemImage: status.iconName)
                         Spacer()
                         Text(status.displayName)
+                            .font(.subheadline.weight(.medium))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(statusColor.opacity(0.12))
                             .foregroundStyle(statusColor)
                             .clipShape(Capsule())
+                    }
+                }
+                
+                if let paymentLabel = appointment.paymentMethodDisplay {
+                    HStack {
+                        Label("Pagamento", systemImage: "creditcard")
+                        Spacer()
+                        Text(paymentLabel)
+                            .fontWeight(.medium)
+                            .foregroundStyle(.green)
                     }
                 }
             }
@@ -137,6 +156,9 @@ struct AppointmentDetailView: View {
                             if ok {
                                 Haptics.play(.success)
                                 await loadAppointmentDetail()
+                            } else {
+                                localErrorMessage = viewModel.errorMessage
+                                showLocalError = true
                             }
                         }
                     } label: {
@@ -163,22 +185,17 @@ struct AppointmentDetailView: View {
             } else if appointment.status == .scheduled {
                 Section {
                     Button {
-                        Task {
-                            let ok = await viewModel.completeAppointment(id: appointmentId)
-                            if ok {
-                                Haptics.play(.success)
-                                await loadAppointmentDetail()
-                            }
-                        }
+                        Haptics.play(.light)
+                        showingCheckoutSheet = true
                     } label: {
                         HStack {
                             Spacer()
-                            Label("Segna come Completato", systemImage: "checkmark.seal.fill")
+                            Label("Completa e Incassa", systemImage: "checkmark.seal.fill")
                                 .fontWeight(.semibold)
                             Spacer()
                         }
                     }
-                    .tint(.blue)
+                    .tint(Color.ctaGreen)
                     
                     Button {
                         Haptics.play(.warning)
@@ -197,35 +214,39 @@ struct AppointmentDetailView: View {
             // Client
             if let client = appointment.client {
                 Section("Cliente") {
-                    HStack {
-                        Label(client.fullName, systemImage: "person")
-                        Spacer()
-                        if let tag = client.customerTag, !tag.isEmpty {
-                            Text(tag)
-                                .font(.caption2.bold())
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.purple.opacity(0.15))
-                                .foregroundStyle(.purple)
-                                .clipShape(Capsule())
+                    NavigationLink(destination: ClientDetailView(client: client, clientViewModel: clientViewModel)) {
+                        HStack {
+                            Label(client.fullName, systemImage: "person")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if let tag = client.customerTag, !tag.isEmpty {
+                                Text(tag)
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.15))
+                                    .foregroundStyle(Color.accentColor)
+                                    .clipShape(Capsule())
+                            }
                         }
                     }
+                    .accessibilityHint("Apre la scheda tecnica e lo storico della cliente")
                     
                     if let allergies = client.allergies, !allergies.isEmpty {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
+                                .foregroundStyle(Color.allergyAlert)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("ATTENZIONE ALLERGIE / SICUREZZA")
                                     .font(.caption2.bold())
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(Color.allergyAlert)
                                 Text(allergies)
                                     .font(.subheadline.bold())
                                     .foregroundStyle(.primary)
                             }
                         }
                         .padding(.vertical, 2)
-                        .listRowBackground(Color.red.opacity(0.08))
+                        .listRowBackground(Color.allergyAlert.opacity(0.08))
                     }
                     
                     if let nailType = client.nailType, !nailType.isEmpty {
@@ -248,41 +269,42 @@ struct AppointmentDetailView: View {
                         }
                     }
                     
-                    if let phone = client.phone, !phone.isEmpty {
+                    if let phone = client.phone, !phone.isEmpty, client.isPhoneMasked != true {
                         HStack(spacing: 12) {
-                            Link(destination: URL(string: "tel:\(cleanPhoneNumber(phone))")!) {
-                                Label("Chiama", systemImage: "phone.fill")
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(Color.blue.opacity(0.1))
-                                    .foregroundStyle(.blue)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            if let telURL = ContactURLHelper.telURL(from: phone) {
+                                Link(destination: telURL) {
+                                    Label("Chiama", systemImage: "phone.fill")
+                                        .font(.headline)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .background(Color.blue.opacity(0.12))
+                                        .foregroundStyle(.blue)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
 
-                            Link(destination: whatsappURL(phone: phone)) {
-                                Label("WhatsApp", systemImage: "message.fill")
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(Color.green.opacity(0.1))
-                                    .foregroundStyle(.green)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            if let waURL = whatsappURL(phone: phone) {
+                                Link(destination: waURL) {
+                                    Label("WhatsApp", systemImage: "message.fill")
+                                        .font(.headline)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .background(Color.ctaGreen.opacity(0.14))
+                                        .foregroundStyle(Color.ctaGreen)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                         
-                        if let staff = assignedStaffMember {
-                            Link(destination: staffWhatsappURL(staff: staff)) {
+                        if let staff = assignedStaffMember, let staffURL = staffWhatsappURL(staff: staff) {
+                            Link(destination: staffURL) {
                                 Label("Invia Scheda ad Operatrice (\(staff.displayName))", systemImage: "arrowshape.turn.up.right.fill")
                                     .font(.subheadline)
                                     .fontWeight(.medium)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(Color.purple.opacity(0.1))
-                                    .foregroundStyle(.purple)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(Color.accentColor.opacity(0.12))
+                                    .foregroundStyle(Color.accentColor)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
                             .buttonStyle(.plain)
@@ -307,35 +329,7 @@ struct AppointmentDetailView: View {
                             Spacer()
                             Text(service.formattedPrice)
                                 .foregroundStyle(.secondary)
-                        }
-                    }
-                    
-                    HStack {
-                        Text(appointment.discountAmount != nil && appointment.discountAmount! > 0 ? "Totale Servizi" : "Totale Trattamenti")
-                            .fontWeight(.semibold)
-                        Spacer()
-                        Text(appointment.formattedTotalPrice)
-                            .fontWeight(.semibold)
-                            .strikethrough(appointment.discountAmount != nil && appointment.discountAmount! > 0)
-                    }
-
-                    if let discount = appointment.discountAmount, discount > 0 {
-                        HStack {
-                            Text(appointment.promotion?.name != nil ? "Sconto (\(appointment.promotion!.name))" : "Sconto Applicato")
-                                .foregroundStyle(.green)
-                            Spacer()
-                            Text(appointment.formattedDiscountAmount)
-                                .fontWeight(.medium)
-                                .foregroundStyle(.green)
-                        }
-
-                        HStack {
-                            Text("Totale da Saldare")
-                                .fontWeight(.bold)
-                            Spacer()
-                            Text(appointment.formattedFinalPrice)
-                                .fontWeight(.bold)
-                                .foregroundStyle(.blue)
+                                .monospacedDigit()
                         }
                     }
                 }
@@ -358,21 +352,53 @@ struct AppointmentDetailView: View {
                             Spacer()
                             Text(item.formattedSubtotal)
                                 .foregroundStyle(.secondary)
+                                .monospacedDigit()
                         }
-                    }
-
-                    HStack {
-                        Text("Totale da Saldare (Servizi + Prodotti)")
-                            .fontWeight(.bold)
-                        Spacer()
-                        Text(appointment.formattedFinalPrice)
-                            .fontWeight(.bold)
-                            .foregroundStyle(.blue)
                     }
                 }
             }
             
-            // Photos
+            // Single Unified Economic Summary (eliminates duplicate "Totale da Saldare")
+            if hasServices || hasProducts {
+                Section("Riepilogo Economico") {
+                    let hasDiscount = (appointment.discountAmount ?? 0) > 0
+                    if hasDiscount || hasProducts {
+                        HStack {
+                            Text(hasProducts ? "Subtotale (Servizi + Prodotti)" : "Subtotale Servizi")
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(appointment.formattedTotalPrice)
+                                .foregroundStyle(.secondary)
+                                .strikethrough(hasDiscount)
+                                .monospacedDigit()
+                        }
+                    }
+                    
+                    if let discount = appointment.discountAmount, discount > 0 {
+                        HStack {
+                            Text(appointment.promotion.map { "Sconto (\($0.name))" } ?? "Sconto Applicato")
+                                .foregroundStyle(.green)
+                            Spacer()
+                            Text(appointment.formattedDiscountAmount)
+                                .fontWeight(.medium)
+                                .foregroundStyle(.green)
+                                .monospacedDigit()
+                        }
+                    }
+                    
+                    HStack {
+                        Text(appointment.status == .completed ? "Totale Incassato" : "Totale da Saldare")
+                            .fontWeight(.bold)
+                        Spacer()
+                        Text(appointment.formattedFinalPrice)
+                            .fontWeight(.bold)
+                            .foregroundStyle(appointment.status == .completed ? Color.green : Color.accentColor)
+                            .monospacedDigit()
+                    }
+                }
+            }
+            
+            // Photos (with Before/After picker & deletion)
             Section("Galleria") {
                 PhotoHorizontalList(
                     photos: photos,
@@ -380,14 +406,28 @@ struct AppointmentDetailView: View {
                     size: 100,
                     onPhotoSelected: { photo in
                         selectedPhoto = photo
+                    },
+                    onPhotoDeleted: { photo in
+                        photoToDelete = photo
+                        showingDeletePhotoConfirm = true
                     }
                 )
+                
+                Picker("Tipo Foto", selection: $selectedPhotoType) {
+                    Text("Prima").tag("before")
+                    Text("Dopo").tag("after")
+                }
+                .pickerStyle(.segmented)
                 
                 Button {
                     showSourcePicker = true
                 } label: {
-                    Label("Aggiungi Foto", systemImage: "camera")
+                    Label(
+                        selectedPhotoType == "before" ? "Aggiungi Foto (Prima)" : "Aggiungi Foto (Dopo)",
+                        systemImage: "camera"
+                    )
                 }
+                .disabled(isUploading)
             }
             
             // Notes
@@ -415,9 +455,15 @@ struct AppointmentDetailView: View {
         .sheet(isPresented: $showEditSheet, onDismiss: {
             Task {
                 await loadAppointmentDetail()
+                await loadStaffIfNeeded()
             }
         }) {
             AppointmentFormView(viewModel: viewModel, appointment: appointment)
+        }
+        .sheet(isPresented: $showingCheckoutSheet) {
+            AppointmentCheckoutSheet(appointment: appointment, viewModel: viewModel) { updated in
+                detailedAppointment = updated
+            }
         }
         .confirmationDialog(
             "Annullare l'appuntamento?",
@@ -430,6 +476,9 @@ struct AppointmentDetailView: View {
                     if ok {
                         Haptics.play(.warning)
                         await loadAppointmentDetail()
+                    } else {
+                        localErrorMessage = viewModel.errorMessage
+                        showLocalError = true
                     }
                 }
             }
@@ -448,12 +497,31 @@ struct AppointmentDetailView: View {
                     if ok {
                         Haptics.play(.warning)
                         await loadAppointmentDetail()
+                    } else {
+                        localErrorMessage = viewModel.errorMessage
+                        showLocalError = true
                     }
                 }
             }
             Button("Indietro", role: .cancel) { }
         } message: {
             Text("La richiesta di prenotazione online verrà rifiutata.")
+        }
+        .alert("Eliminare la foto?", isPresented: $showingDeletePhotoConfirm) {
+            Button("Annulla", role: .cancel) { photoToDelete = nil }
+            Button("Elimina", role: .destructive) {
+                if let target = photoToDelete {
+                    photoToDelete = nil
+                    deletePhoto(target)
+                }
+            }
+        } message: {
+            Text("Questa foto verrà eliminata definitivamente dalla galleria dell'appuntamento.")
+        }
+        .alert("Errore", isPresented: $showLocalError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(localErrorMessage ?? "Si è verificato un errore imprevisto.")
         }
         #if os(iOS)
         .photoSourcePicker(
@@ -463,7 +531,14 @@ struct AppointmentDetailView: View {
             selectedImage: $inputImage
         )
         .fullScreenCover(item: $selectedPhoto) { photo in
-            FullscreenPhotoViewer(photos: photos, initialPhoto: photo, title: "Galleria")
+            FullscreenPhotoViewer(
+                photos: photos,
+                initialPhoto: photo,
+                title: "Galleria",
+                onDelete: { target in
+                    deletePhoto(target)
+                }
+            )
         }
         .onChange(of: inputImage) {
             uploadSelectedImage()
@@ -476,7 +551,14 @@ struct AppointmentDetailView: View {
             selectedImageData: $inputImageData
         )
         .sheet(item: $selectedPhoto) { photo in
-            FullscreenPhotoViewer(photos: photos, initialPhoto: photo, title: "Galleria")
+            FullscreenPhotoViewer(
+                photos: photos,
+                initialPhoto: photo,
+                title: "Galleria",
+                onDelete: { target in
+                    deletePhoto(target)
+                }
+            )
         }
         .onChange(of: inputImageData) {
             uploadSelectedImage()
@@ -494,27 +576,18 @@ struct AppointmentDetailView: View {
             await loadPhotos()
             Haptics.play(.success)
         }
-        .onChange(of: showEditSheet) {
-            if !showEditSheet {
-                Task {
-                    await loadAppointmentDetail()
-                    await loadStaffIfNeeded()
-                }
-            }
-        }
     }
     
     private func loadAppointmentDetail() async {
         do {
             let fetched = try await APIClient.shared.getAppointment(id: appointmentId)
-            await MainActor.run {
-                detailedAppointment = fetched
-            }
+            detailedAppointment = fetched
             if fetched.staffMember == nil && fetched.staffMemberId != nil {
                 await loadStaffIfNeeded(salonId: fetched.salonId ?? appointment.salonId)
             }
         } catch {
-            print("Error loading appointment detail: \(error)")
+            localErrorMessage = error.localizedDescription
+            showLocalError = true
         }
     }
     
@@ -522,12 +595,9 @@ struct AppointmentDetailView: View {
         let targetSalonId = salonId ?? appointment.salonId ?? salonManager.selectedSalonId
         guard let targetSalonId else { return }
         do {
-            let members = try await APIClient.shared.getSalonStaff(salonId: targetSalonId)
-            await MainActor.run {
-                salonStaff = members
-            }
+            salonStaff = try await APIClient.shared.getSalonStaff(salonId: targetSalonId)
         } catch {
-            print("Error loading salon staff: \(error)")
+            // Non-blocking supplementary metadata
         }
     }
     
@@ -535,7 +605,8 @@ struct AppointmentDetailView: View {
         do {
             photos = try await APIClient.shared.getAppointmentPhotos(appointmentId: appointmentId)
         } catch {
-            print("Error loading photos: \(error)")
+            localErrorMessage = error.localizedDescription
+            showLocalError = true
         }
     }
     
@@ -547,23 +618,29 @@ struct AppointmentDetailView: View {
         guard let imageData = inputImageData else { return }
         #endif
         
+        let uploadType = selectedPhotoType
         isUploading = true
         Task {
             do {
-                let newPhoto = try await APIClient.shared.uploadPhoto(appointmentId: appointmentId, image: imageData, type: "after")
-                
-                await MainActor.run {
-                    photos.insert(newPhoto, at: 0)
-                    #if os(iOS)
-                    self.inputImage = nil
-                    #else
-                    self.inputImageData = nil
-                    #endif
-                    isUploading = false
-                }
-            } catch {
-                print("Upload failed: \(error)")
+                let newPhoto = try await APIClient.shared.uploadPhoto(appointmentId: appointmentId, image: imageData, type: uploadType)
+                photos.insert(newPhoto, at: 0)
+                #if os(iOS)
+                self.inputImage = nil
+                #else
+                self.inputImageData = nil
+                #endif
                 isUploading = false
+                Haptics.play(.success)
+            } catch {
+                #if os(iOS)
+                self.inputImage = nil
+                #else
+                self.inputImageData = nil
+                #endif
+                isUploading = false
+                localErrorMessage = error.localizedDescription
+                showLocalError = true
+                Haptics.play(.error)
             }
         }
     }
@@ -572,13 +649,14 @@ struct AppointmentDetailView: View {
         Task {
             do {
                 try await APIClient.shared.deletePhoto(id: photo.id)
-                await MainActor.run {
-                    if let index = photos.firstIndex(of: photo) {
-                        photos.remove(at: index)
-                    }
+                if let index = photos.firstIndex(of: photo) {
+                    photos.remove(at: index)
                 }
+                Haptics.play(.warning)
             } catch {
-                print("Delete failed: \(error)")
+                localErrorMessage = error.localizedDescription
+                showLocalError = true
+                Haptics.play(.error)
             }
         }
     }
@@ -587,18 +665,16 @@ struct AppointmentDetailView: View {
         DateFormatting.italianDate(from: appointment.date)
     }
     
-    private func cleanPhoneNumber(_ phone: String) -> String {
-        return phone.components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
-    }
-    
-    private func whatsappURL(phone: String) -> URL {
-        let clean = cleanPhoneNumber(phone)
-        let finalPhone = clean.count <= 10 ? "39\(clean)" : clean
-        
+    private func whatsappURL(phone: String) -> URL? {
         let clientName = appointment.client?.firstName ?? "Cliente"
         let salon = appointment.salon ?? salonManager.selectedSalon
         let salonName = salon?.name ?? "Onicotech"
-        let location = (salon?.fullAddress.isEmpty == false) ? "\(salonName) (\(salon!.fullAddress))" : salonName
+        let location: String
+        if let fullAddr = salon?.fullAddress, !fullAddr.isEmpty {
+            location = "\(salonName) (\(fullAddr))"
+        } else {
+            location = salonName
+        }
         
         let isStaffSender = salonManager.activeRole == "staff"
         let assignedStaffName = assignedStaffMember?.displayName
@@ -620,7 +696,7 @@ struct AppointmentDetailView: View {
         msg += "📍 Sede: \(location)\n"
         
         if let apptId = appointment.id {
-            msg += "📲 Scheda e calendario: https://app.onicotech.it/book/\(apptId.uuidString.lowercased())\n"
+            msg += "📲 Scheda e calendario: \(APIClient.baseWebURL)/book/\(apptId.uuidString.lowercased())\n"
         }
         
         if isStaffSender {
@@ -630,11 +706,10 @@ struct AppointmentDetailView: View {
             msg += "\nIl team di \(salonName) 💅✨"
         }
         
-        let encoded = msg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        return URL(string: "https://api.whatsapp.com/send?phone=\(finalPhone)&text=\(encoded)") ?? URL(string: "https://api.whatsapp.com/send?phone=\(finalPhone)")!
+        return ContactURLHelper.whatsappURL(phone: phone, message: msg)
     }
     
-    private func staffWhatsappURL(staff: SalonMember) -> URL {
+    private func staffWhatsappURL(staff: SalonMember) -> URL? {
         let clientName = appointment.client?.fullName ?? "Cliente"
         let clientPhone = appointment.client?.phone ?? ""
         let salon = appointment.salon ?? salonManager.selectedSalon
@@ -652,11 +727,10 @@ struct AppointmentDetailView: View {
             msg += "📝 Note: \(notes)\n"
         }
         if let apptId = appointment.id {
-            msg += "📲 Scheda appuntamento: https://app.onicotech.it/book/\(apptId.uuidString.lowercased())\n"
+            msg += "📲 Scheda appuntamento: \(APIClient.baseWebURL)/book/\(apptId.uuidString.lowercased())\n"
         }
         msg += "\nBuon lavoro! 💅"
         
-        let encoded = msg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        return URL(string: "https://api.whatsapp.com/send?text=\(encoded)") ?? URL(string: "https://api.whatsapp.com/send")!
+        return ContactURLHelper.whatsappURL(phone: nil, message: msg)
     }
 }

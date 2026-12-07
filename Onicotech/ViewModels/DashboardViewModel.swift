@@ -24,8 +24,7 @@ class DashboardViewModel {
     }
     
     var monthlyEarnings: String {
-        let value = Double(data?.monthlyEarnings ?? 0) / 100.0
-        return String(format: "€%.2f", value)
+        CurrencyFormatting.euros(fromCents: data?.monthlyEarnings ?? 0)
     }
     
     var pendingBookingsCount: Int {

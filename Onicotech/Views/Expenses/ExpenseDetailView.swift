@@ -2,11 +2,16 @@ import SwiftUI
 import Kingfisher
 
 struct ExpenseDetailView: View {
-    let expense: Expense
+    @State private var currentExpense: Expense
     var onUpdate: () -> Void
     
     @State private var showEditSheet = false
     @State private var selectedPhoto: ExpensePhoto?
+    
+    init(expense: Expense, onUpdate: @escaping () -> Void) {
+        self._currentExpense = State(initialValue: expense)
+        self.onUpdate = onUpdate
+    }
     
     var body: some View {
         List {
@@ -15,10 +20,11 @@ struct ExpenseDetailView: View {
                 HStack {
                     Label("Importo", systemImage: "eurosign.circle.fill")
                     Spacer()
-                    Text(expense.formattedAmount)
+                    Text(currentExpense.formattedAmount)
                         .font(.title3)
                         .fontWeight(.bold)
                         .foregroundStyle(.red)
+                        .monospacedDigit()
                 }
                 
                 HStack {
@@ -31,27 +37,27 @@ struct ExpenseDetailView: View {
             // Category & Payment
             Section {
                 HStack {
-                    Label("Categoria", systemImage: expense.category.iconName)
+                    Label("Categoria", systemImage: currentExpense.category.iconName)
                     Spacer()
-                    Text(expense.category.displayName)
+                    Text(currentExpense.category.displayName)
                         .foregroundStyle(.secondary)
                 }
                 
                 HStack {
-                    Label("Pagamento", systemImage: expense.paymentMethod.iconName)
+                    Label("Pagamento", systemImage: currentExpense.paymentMethod.iconName)
                     Spacer()
-                    Text(expense.paymentMethod.displayName)
+                    Text(currentExpense.paymentMethod.displayName)
                         .foregroundStyle(.secondary)
                 }
                 
-                if expense.isRecurring {
+                if currentExpense.isRecurring {
                     Label("Spesa Ricorrente Mensile", systemImage: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(Color.accentColor)
                 }
             }
             
             // Photos
-            if let photos = expense.photos, !photos.isEmpty {
+            if let photos = currentExpense.photos, !photos.isEmpty {
                 Section("Ricevuta") {
                     PhotoHorizontalList(
                         photos: photos,
@@ -64,13 +70,13 @@ struct ExpenseDetailView: View {
             }
             
             // Notes
-            if let notes = expense.notes, !notes.isEmpty {
+            if let notes = currentExpense.notes, !notes.isEmpty {
                 Section("Note") {
                     Text(notes)
                 }
             }
         }
-        .navigationTitle(expense.description)
+        .navigationTitle(currentExpense.description)
         .inlineNavigationTitle()
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -78,20 +84,26 @@ struct ExpenseDetailView: View {
             }
         }
         .sheet(isPresented: $showEditSheet) {
-            ExpenseFormView(expense: expense, onSave: onUpdate)
+            ExpenseFormView(
+                expense: currentExpense,
+                onSave: onUpdate,
+                onSavedExpense: { updated in
+                    currentExpense = updated
+                }
+            )
         }
         #if os(iOS)
         .fullScreenCover(item: $selectedPhoto) { photo in
-            FullscreenPhotoViewer(photos: expense.photos ?? [], initialPhoto: photo, title: "Ricevuta")
+            FullscreenPhotoViewer(photos: currentExpense.photos ?? [], initialPhoto: photo, title: "Ricevuta")
         }
         #else
         .sheet(item: $selectedPhoto) { photo in
-            FullscreenPhotoViewer(photos: expense.photos ?? [], initialPhoto: photo, title: "Ricevuta")
+            FullscreenPhotoViewer(photos: currentExpense.photos ?? [], initialPhoto: photo, title: "Ricevuta")
         }
         #endif
     }
     
     private var formattedDate: String {
-        DateFormatting.italianDate(from: expense.date)
+        DateFormatting.italianDate(from: currentExpense.date)
     }
 }

@@ -100,7 +100,7 @@ final class CommandPaletteState {
     
     func loadAllData() async {
         let salonId = salonManager?.selectedSalonId
-        let isOwner = salonManager?.isOwner ?? true
+        let isOwner = salonManager?.isOwner ?? false
         let today = Date()
         let startStr = DateFormatter.iso8601DateOnly.string(from: today)
         let endDate = Calendar.current.date(byAdding: .day, value: 30, to: today) ?? today
@@ -126,7 +126,7 @@ final class CommandPaletteState {
     }
     
     private func rebuildItems() {
-        let isOwner = salonManager?.isOwner ?? true
+        let isOwner = salonManager?.isOwner ?? false
         var newItems: [CommandPaletteItem] = []
         
         // MARK: - Azioni Rapide
@@ -275,8 +275,9 @@ final class CommandPaletteState {
         for appt in upcoming {
             let clientName = appt.client?.fullName ?? "Cliente"
             let services = appt.services?.map(\.name).joined(separator: ", ") ?? "Nessun servizio"
+            let dateLabel = DateFormatting.italianDate(from: appt.date)
             newItems.append(CommandPaletteItem(
-                title: "\(clientName) • \(appt.date) \(appt.startTime)",
+                title: "\(clientName) • \(dateLabel) \(appt.startTime)",
                 subtitle: "\(services) • \(appt.status?.displayName ?? "Programmato")",
                 systemImage: "calendar.badge.clock",
                 category: .appointments
@@ -288,11 +289,11 @@ final class CommandPaletteState {
         // MARK: - Prodotti
         for product in products.prefix(10) {
             let stock = product.totalStock ?? 0
-            let stockLabel = stock <= 5 ? " ⚠️ Stock: \(stock)" : " 📦 \(stock)"
+            let stockLabel = stock <= product.minStockAlert ? " ⚠️ Stock: \(stock)" : " 📦 \(stock)"
             let brandPrefix = product.brand.map { "\($0) • " } ?? ""
             newItems.append(CommandPaletteItem(
                 title: product.name,
-                subtitle: "\(brandPrefix)€\(String(format: "%.2f", Double(product.price) / 100))\(stockLabel)",
+                subtitle: "\(brandPrefix)\(product.formattedPrice)\(stockLabel)",
                 systemImage: "shippingbox.fill",
                 category: .products
             ) { [weak self] in
@@ -306,7 +307,7 @@ final class CommandPaletteState {
                 let salonPart = expense.salon.map { " • \($0.name)" } ?? ""
                 newItems.append(CommandPaletteItem(
                     title: expense.description,
-                    subtitle: "€\(String(format: "%.2f", Double(expense.amount) / 100)) • \(expense.category.displayName)\(salonPart)",
+                    subtitle: "\(expense.formattedAmount) • \(expense.category.displayName)\(salonPart)",
                     systemImage: "creditcard.fill",
                     category: .expenses
                 ) { [weak self] in
@@ -319,8 +320,8 @@ final class CommandPaletteState {
         for promo in promotions.prefix(8) {
             var validity = ""
             if let start = promo.startDate, let end = promo.endDate {
-                let s = DateFormatter.iso8601DateOnly.string(from: start)
-                let e = DateFormatter.iso8601DateOnly.string(from: end)
+                let s = DateFormatting.italianDate(from: start)
+                let e = DateFormatting.italianDate(from: end)
                 validity = " (\(s) → \(e))"
             }
             newItems.append(CommandPaletteItem(
@@ -384,8 +385,9 @@ struct CommandPaletteView: View {
                     // Search Bar
                     HStack(spacing: 12) {
                         Image(systemName: "magnifyingglass")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.body.weight(.semibold))
                             .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                         
                         searchField
                         
@@ -393,15 +395,16 @@ struct CommandPaletteView: View {
                             state.close()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.title3)
                                 .foregroundStyle(.secondary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .frame(width: 30, height: 30)
+                        .accessibilityLabel("Chiudi")
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 16)
-                    .background(Color.systemBackgroundCompat)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                     
                     Divider()
                     
@@ -440,9 +443,13 @@ struct CommandPaletteView: View {
                     }
                 }
                 .frame(minWidth: 320, maxWidth: 560, minHeight: 300, maxHeight: 580)
-                .background(Color.systemBackgroundCompat)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .shadow(color: .black.opacity(0.2), radius: 20, x: 0, y: 8)
+                .background(.ultraThinMaterial)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.25), radius: 20, x: 0, y: 8)
                 .padding(.horizontal, 16)
             }
             .onAppear {
@@ -461,25 +468,25 @@ struct CommandPaletteView: View {
     @ViewBuilder
     private var searchField: some View {
         #if os(iOS)
-        TextField("Cerca o Vai a... (⌘K)", text: $state.searchText)
+        TextField("Cerca o vai a... (⌘K)", text: $state.searchText)
             .focused($isSearchFocused)
-            .font(.system(size: 15))
+            .font(.subheadline)
             .onSubmit { executeSelected() }
             .textInputAutocapitalization(.never)
             .disableAutocorrection(true)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
             .padding(.horizontal, 14)
-            .background(Color.secondary.opacity(0.1))
+            .background(Color.secondary.opacity(0.12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
         #else
-        TextField("Cerca o Vai a... (⌘K)", text: $state.searchText)
+        TextField("Cerca o vai a... (⌘K)", text: $state.searchText)
             .focused($isSearchFocused)
-            .font(.system(size: 15))
+            .font(.subheadline)
             .onSubmit { executeSelected() }
             .disableAutocorrection(true)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
             .padding(.horizontal, 14)
-            .background(Color.secondary.opacity(0.1))
+            .background(Color.secondary.opacity(0.12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
         #endif
     }
@@ -537,52 +544,61 @@ struct CommandPaletteRow: View {
     @State private var isHovering = false
     
     var body: some View {
-        HStack(spacing: 14) {
-            // Category icon
-            Image(systemName: categoryIcon(item.category))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(categoryColor(item.category))
-                .frame(width: 20)
-            
-            // Main icon
-            Image(systemName: item.systemImage)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.blue)
-                .frame(width: 24, height: 24)
-            
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.title)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                // Category icon
+                Image(systemName: categoryIcon(item.category))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(categoryColor(item.category))
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
                 
-                Text(item.subtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                // Main icon
+                Image(systemName: item.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 24, height: 24)
+                    .accessibilityHidden(true)
+                
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    
+                    Text(item.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                
+                Spacer(minLength: 0)
+                
+                // Category badge
+                Text(item.category.rawValue)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(categoryColor(item.category))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(categoryColor(item.category).opacity(0.12))
+                    .clipShape(Capsule())
             }
-            
-            Spacer(minLength: 0)
-            
-            // Category badge
-            Text(item.category.rawValue)
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(categoryColor(item.category))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(categoryColor(item.category).opacity(0.12))
-                .clipShape(Capsule())
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(
+                (isSelected || isHovering)
+                    ? Color.accentColor.opacity(0.12)
+                    : Color.clear
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            (isSelected || isHovering)
-                ? Color.blue.opacity(0.08)
-                : Color.clear
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .buttonStyle(.plain)
         .onHover { hovering in isHovering = hovering }
-        .onTapGesture { onTap() }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(item.title), \(item.subtitle)")
+        .accessibilityHint("Categoria \(item.category.rawValue)")
     }
     
     private func categoryIcon(_ category: CommandPaletteItem.CommandCategory) -> String {

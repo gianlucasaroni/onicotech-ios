@@ -22,9 +22,4 @@ class StatisticsViewModel {
         }
         isLoading = false
     }
-    
-    // Sample data for preview/testing if needed
-    func loadMockData() {
-        // Implement if needed
-    }
 }

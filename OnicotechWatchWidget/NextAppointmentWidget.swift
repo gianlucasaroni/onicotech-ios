@@ -36,27 +36,127 @@ private struct ScheduleProvider: TimelineProvider {
     }
 }
 
+private struct NextAppointmentWidgetView: View {
+    let entry: Entry
+    @Environment(\.widgetFamily) private var family
+    
+    var body: some View {
+        switch family {
+        case .accessoryCircular:
+            circularView
+        case .accessoryCorner:
+            cornerView
+        case .accessoryInline:
+            inlineView
+        default:
+            rectangularView
+        }
+    }
+    
+    private var rectangularView: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let next = entry.next {
+                Label {
+                    Text(next, style: .time)
+                } icon: {
+                    Image(systemName: "calendar")
+                }
+                .font(.caption.weight(.semibold))
+                Text(timerInterval: entry.date...next, countsDown: true)
+                    .font(.headline.monospacedDigit())
+                    .accessibilityLabel("Tempo al prossimo appuntamento")
+            } else {
+                Label("Agenda", systemImage: "calendar")
+                    .font(.caption.weight(.semibold))
+                Text(entry.hasSchedule ? "Nessun altro appuntamento" : "Apri Onicotech")
+                    .font(.caption)
+            }
+        }
+        .privacySensitive()
+        .containerBackground(.fill.tertiary, for: .widget)
+    }
+    
+    private var circularView: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            if let next = entry.next {
+                VStack(spacing: 1) {
+                    Image(systemName: "calendar")
+                        .font(.caption2)
+                        .widgetAccentable()
+                    Text(next, style: .time)
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .minimumScaleFactor(0.75)
+                        .lineLimit(1)
+                }
+                .padding(4)
+            } else {
+                VStack(spacing: 2) {
+                    Image(systemName: "calendar.badge.checkmark")
+                        .font(.body)
+                        .widgetAccentable()
+                    Text("Libero")
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .privacySensitive()
+        .containerBackground(.fill.tertiary, for: .widget)
+    }
+    
+    private var cornerView: some View {
+        Group {
+            if let next = entry.next {
+                Text(next, style: .time)
+                    .font(.headline.monospacedDigit())
+                    .widgetCurvesContent()
+                    .widgetLabel {
+                        Text(timerInterval: entry.date...next, countsDown: true)
+                    }
+            } else {
+                Image(systemName: "calendar.badge.checkmark")
+                    .font(.title3)
+                    .widgetAccentable()
+                    .widgetLabel {
+                        Text(entry.hasSchedule ? "Libero" : "Onicotech")
+                    }
+            }
+        }
+        .privacySensitive()
+        .containerBackground(.fill.tertiary, for: .widget)
+    }
+    
+    private var inlineView: some View {
+        Group {
+            if let next = entry.next {
+                Label {
+                    Text(next, style: .time)
+                } icon: {
+                    Image(systemName: "calendar")
+                }
+            } else {
+                Label(entry.hasSchedule ? "Nessun appuntamento" : "Apri Onicotech", systemImage: "calendar")
+            }
+        }
+        .privacySensitive()
+        .containerBackground(.fill.tertiary, for: .widget)
+    }
+}
+
 @main
 struct NextAppointmentWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: AppointmentSchedule.widgetKind, provider: ScheduleProvider()) { entry in
-            VStack(alignment: .leading) {
-                if let next = entry.next {
-                    Label { Text(next, style: .time) } icon: { Image(systemName: "calendar") }
-                    Text(timerInterval: entry.date...next, countsDown: true)
-                        .font(.headline.monospacedDigit())
-                        .accessibilityLabel("Tempo al prossimo appuntamento")
-                } else {
-                    Label("Agenda", systemImage: "calendar")
-                    Text(entry.hasSchedule ? "Nessun altro appuntamento" : "Apri Onicotech")
-                        .font(.caption)
-                }
-            }
-            .privacySensitive()
-            .containerBackground(.fill.tertiary, for: .widget)
+            NextAppointmentWidgetView(entry: entry)
         }
         .configurationDisplayName("Prossimo appuntamento")
         .description("Orario e conto alla rovescia del prossimo appuntamento di oggi.")
-        .supportedFamilies([.accessoryRectangular])
+        .supportedFamilies([
+            .accessoryRectangular,
+            .accessoryCircular,
+            .accessoryCorner,
+            .accessoryInline
+        ])
     }
 }

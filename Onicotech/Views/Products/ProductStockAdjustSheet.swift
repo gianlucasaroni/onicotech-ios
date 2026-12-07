@@ -113,6 +113,12 @@ struct ProductStockAdjustSheet: View {
                     selectedSalonId = firstSalon.id
                 }
             }
+            .alert("Errore", isPresented: $viewModel.showError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(viewModel.errorMessage ?? "Impossibile aggiornare la giacenza.")
+            }
+            .interactiveDismissDisabled(isSubmitting)
         }
     }
     

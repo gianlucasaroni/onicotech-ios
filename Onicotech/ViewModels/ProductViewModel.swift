@@ -104,25 +104,17 @@ class ProductViewModel: ObservableObject {
     
     func adjustStock(productId: UUID, salonId: UUID, delta: Int? = nil, quantity: Int? = nil) async -> Bool {
         do {
-            let updatedStock = try await APIClient.shared.adjustStock(
+            let updatedProduct = try await APIClient.shared.adjustStock(
                 productId: productId,
                 salonId: salonId,
                 delta: delta,
                 quantity: quantity
             )
             
-            // Update local product stock
             if let pIndex = products.firstIndex(where: { $0.id == productId }) {
-                var p = products[pIndex]
-                var stocks = p.stocks ?? []
-                if let sIndex = stocks.firstIndex(where: { $0.salonId == salonId }) {
-                    stocks[sIndex] = updatedStock
-                } else {
-                    stocks.append(updatedStock)
-                }
-                p.stocks = stocks
-                p.totalStock = stocks.reduce(0) { $0 + $1.quantity }
-                products[pIndex] = p
+                products[pIndex] = updatedProduct
+            } else {
+                products.insert(updatedProduct, at: 0)
             }
             return true
         } catch {

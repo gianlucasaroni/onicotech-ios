@@ -2,6 +2,8 @@ import SwiftUI
 import Kingfisher
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 struct ExpenseFormView: View {
@@ -10,6 +12,7 @@ struct ExpenseFormView: View {
     
     var expense: Expense?
     var onSave: () -> Void
+    var onSavedExpense: ((Expense) -> Void)? = nil
     
     @State private var description = ""
     @State private var amountText = ""
@@ -20,6 +23,8 @@ struct ExpenseFormView: View {
     @State private var isRecurring = false
     @State private var notes = ""
     @State private var isSaving = false
+    @State private var errorMessage: String? = nil
+    @State private var showError = false
     
     // Photo states
     @State private var showSourcePicker = false
@@ -37,9 +42,7 @@ struct ExpenseFormView: View {
     private var isEditing: Bool { expense != nil }
     
     private var amountInCents: Int {
-        let cleaned = amountText.replacingOccurrences(of: ",", with: ".")
-        guard let value = Double(cleaned) else { return 0 }
-        return Int(value * 100)
+        CurrencyFormatting.cents(from: amountText) ?? 0
     }
     
     var body: some View {
@@ -90,9 +93,9 @@ struct ExpenseFormView: View {
                     Toggle("Spesa Ricorrente Mensile", isOn: $isRecurring)
                 }
                 
-                // Receipt photos
+                // Receipt photos (single horizontal ScrollView — no nested ScrollViews)
                 Section("Ricevuta") {
-                    if !existingPhotos.isEmpty || !pendingImages.isEmpty {
+                    if !existingPhotos.isEmpty || !pendingImages.isEmpty || isUploading {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 if isUploading {
@@ -106,32 +109,68 @@ struct ExpenseFormView: View {
                                 
                                 // Pending images
                                 ForEach(pendingImages.indices, id: \.self) { index in
-                                    #if os(iOS)
-                                    if let uiImage = UIImage(data: pendingImages[index]) {
-                                        Image(uiImage: uiImage)
+                                    ZStack(alignment: .topTrailing) {
+                                        #if os(iOS)
+                                        if let uiImage = UIImage(data: pendingImages[index]) {
+                                            Image(uiImage: uiImage)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(width: 80, height: 80)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        }
+                                        #elseif os(macOS)
+                                        if let nsImage = NSImage(data: pendingImages[index]) {
+                                            Image(nsImage: nsImage)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(width: 80, height: 80)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        }
+                                        #endif
+                                        
+                                        Button {
+                                            pendingImages.remove(at: index)
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(.white, .red)
+                                                .frame(minWidth: 44, minHeight: 44)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Rimuovi ricevuta in sospeso")
+                                        .offset(x: 10, y: -10)
+                                    }
+                                }
+                                
+                                // Existing remote photos inline in the same HStack
+                                ForEach(existingPhotos) { photo in
+                                    ZStack(alignment: .topTrailing) {
+                                        KFImage(URL(string: photo.thumbnailUrl))
+                                            .placeholder {
+                                                ProgressView()
+                                                    .frame(width: 80, height: 80)
+                                            }
                                             .resizable()
                                             .scaledToFill()
                                             .frame(width: 80, height: 80)
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                                            .overlay(alignment: .topTrailing) {
-                                                Button { pendingImages.remove(at: index) } label: {
-                                                    Image(systemName: "xmark.circle.fill")
-                                                        .font(.caption)
-                                                        .foregroundStyle(.white, .red)
-                                                }
-                                                .offset(x: 4, y: -4)
-                                            }
+                                        
+                                        Button {
+                                            Haptics.play(.medium)
+                                            deleteExistingPhoto(photo)
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(.white, .red)
+                                                .frame(minWidth: 44, minHeight: 44)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Elimina foto ricevuta")
+                                        .offset(x: 10, y: -10)
                                     }
-                                    #endif
                                 }
-                                
-                                // Existing photos
-                                PhotoHorizontalList(
-                                    photos: existingPhotos,
-                                    onPhotoDeleted: { photo in
-                                        deleteExistingPhoto(photo)
-                                    }
-                                )
                             }
                             .padding(.vertical, 4)
                         }
@@ -192,7 +231,7 @@ struct ExpenseFormView: View {
             .onAppear {
                 if let expense {
                     description = expense.description
-                    amountText = String(format: "%.2f", Double(expense.amount) / 100.0)
+                    amountText = CurrencyFormatting.editableInput(fromCents: expense.amount)
                     category = expense.category
                     paymentMethod = expense.paymentMethod
                     isRecurring = expense.isRecurring
@@ -200,9 +239,7 @@ struct ExpenseFormView: View {
                     existingPhotos = expense.photos ?? []
                     selectedSalonId = expense.salonId
                     
-                    let f = DateFormatter()
-                    f.dateFormat = "yyyy-MM-dd"
-                    if let d = f.date(from: expense.date) {
+                    if let d = DateFormatter.iso8601DateOnly.date(from: expense.date) {
                         date = d
                     }
                 } else {
@@ -210,14 +247,20 @@ struct ExpenseFormView: View {
                 }
             }
             .interactiveDismissDisabled(isSaving)
+            .alert("Errore", isPresented: $showError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(errorMessage ?? "Si è verificato un errore durante il salvataggio.")
+            }
         }
     }
     
     private func save() async {
         isSaving = true
-        
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
+        defer {
+            isUploading = false
+            isSaving = false
+        }
         
         let newExpense = Expense(
             id: expense?.id,
@@ -226,7 +269,7 @@ struct ExpenseFormView: View {
             amount: amountInCents,
             category: category,
             paymentMethod: paymentMethod,
-            date: f.string(from: date),
+            date: DateFormatter.iso8601DateOnly.string(from: date),
             isRecurring: isRecurring,
             notes: notes.isEmpty ? nil : notes
         )
@@ -239,34 +282,37 @@ struct ExpenseFormView: View {
                 savedExpense = try await APIClient.shared.createExpense(newExpense)
             }
             
+            var finalExpense = savedExpense
+            var uploadedPhotos = existingPhotos
             if let expenseId = savedExpense.id, !pendingImages.isEmpty {
                 isUploading = true
                 for imageData in pendingImages {
-                    _ = try await APIClient.shared.uploadExpensePhoto(expenseId: expenseId, image: imageData)
+                    let uploaded = try await APIClient.shared.uploadExpensePhoto(expenseId: expenseId, image: imageData)
+                    uploadedPhotos.append(uploaded)
                 }
                 pendingImages = []
-                isUploading = false
             }
+            finalExpense.photos = uploadedPhotos
             
             Haptics.play(.success)
+            onSavedExpense?(finalExpense)
             onSave()
             dismiss()
         } catch {
-            print("Error saving expense: \(error)")
+            errorMessage = error.localizedDescription
+            showError = true
+            Haptics.play(.error)
         }
-        
-        isSaving = false
     }
     
     private func deleteExistingPhoto(_ photo: ExpensePhoto) {
         Task {
             do {
                 try await APIClient.shared.deleteExpensePhoto(id: photo.id)
-                await MainActor.run {
-                    existingPhotos.removeAll { $0.id == photo.id }
-                }
+                existingPhotos.removeAll { $0.id == photo.id }
             } catch {
-                print("Error deleting photo: \(error)")
+                errorMessage = error.localizedDescription
+                showError = true
             }
         }
     }

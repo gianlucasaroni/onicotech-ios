@@ -45,7 +45,7 @@ struct BookingSettingsView: View {
                                 Spacer()
                                 if salon.isDefault {
                                     Text("PREDEFINITA")
-                                        .font(.system(size: 9, weight: .bold))
+                                        .font(.caption2.bold())
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
                                         .background(Color.yellow.opacity(0.2))
@@ -165,12 +165,7 @@ struct BookingSettingsView: View {
     
     private func copyLink(for salon: Salon) {
         let fullUrl = salon.bookingURL()
-        #if os(iOS)
-        UIPasteboard.general.string = fullUrl
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(fullUrl, forType: .string)
-        #endif
+        ClipboardHelper.copy(fullUrl)
         
         Haptics.play(.success)
         withAnimation {

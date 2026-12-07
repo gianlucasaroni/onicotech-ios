@@ -24,7 +24,11 @@ struct SalonFormView: View {
     @State private var isSaving = false
     
     private var isEditing: Bool { salonToEdit != nil }
-    private var isValid: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var isValid: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !city.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     
     var body: some View {
         NavigationStack {
@@ -108,14 +112,22 @@ struct SalonFormView: View {
                 }
                 
                 Section("Posizione") {
-                    TextField("Indirizzo (Via / Piazza e N°)", text: $address)
-                    TextField("Città", text: $city)
+                    TextField("Indirizzo (Via / Piazza e N°) *", text: $address)
+                        .textContentType(.fullStreetAddress)
+                    TextField("Città *", text: $city)
+                        .textContentType(.addressCity)
                     TextField("CAP", text: $postalCode)
+                        .textContentType(.postalCode)
+                        .numberKeyboard()
                 }
                 
                 Section("Contatti") {
                     TextField("Telefono", text: $phone)
+                        .textContentType(.telephoneNumber)
+                        .phoneKeyboard()
                     TextField("Email", text: $email)
+                        .textContentType(.emailAddress)
+                        .emailKeyboard()
                 }
                 
                 Section("Note Interne") {
@@ -158,6 +170,11 @@ struct SalonFormView: View {
                         checkSlugDebounced(slug)
                     }
                 }
+            }
+            .alert("Errore", isPresented: $viewModel.showError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(viewModel.errorMessage ?? "Impossibile salvare la sede.")
             }
             .interactiveDismissDisabled(isSaving)
         }
@@ -221,11 +238,13 @@ struct SalonFormView: View {
         guard isValid else { return }
         isSaving = true
         
-        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSlug = slugify(slug)
         let slg = trimmedSlug.isEmpty ? nil : trimmedSlug
-        let addr = address.isEmpty ? nil : address
-        let c = city.isEmpty ? nil : city
+        let trimmedAddr = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCity = city.trimmingCharacters(in: .whitespacesAndNewlines)
+        let addr = trimmedAddr.isEmpty ? nil : trimmedAddr
+        let c = trimmedCity.isEmpty ? nil : trimmedCity
         let cap = postalCode.isEmpty ? nil : postalCode
         let ph = phone.isEmpty ? nil : phone
         let em = email.isEmpty ? nil : email

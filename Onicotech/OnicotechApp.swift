@@ -11,6 +11,8 @@ import SwiftUI
 struct OnicotechApp: App {
     @StateObject private var authManager = AuthenticationManager()
     @StateObject private var salonManager = SalonManager()
+    @State private var router = NavigationRouter()
+    @State private var commandPaletteState = CommandPaletteState()
     
     init() {
         KingfisherConfigurator.configure()
@@ -18,9 +20,70 @@ struct OnicotechApp: App {
     
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(router: router, commandPaletteState: commandPaletteState)
                 .environmentObject(authManager)
                 .environmentObject(salonManager)
+                #if os(macOS)
+                .frame(minWidth: 900, minHeight: 620)
+                #endif
+        }
+        #if os(macOS)
+        .defaultSize(width: 1180, height: 780)
+        #endif
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Nuovo Appuntamento") {
+                    router.openNewAppointment()
+                }
+                .keyboardShortcut("n", modifiers: .command)
+                .disabled(!authManager.isAuthenticated)
+                
+                Button("Nuova Cliente") {
+                    router.openNewClient()
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(!authManager.isAuthenticated)
+                
+                Button("Nuova Vendita al Banco") {
+                    router.openNewSale()
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+                .disabled(!authManager.isAuthenticated)
+                
+                Button("Nuovo Prodotto") {
+                    router.openNewProduct()
+                }
+                .disabled(!authManager.isAuthenticated)
+                
+                if salonManager.isOwner || authManager.user?.isSuperadmin == true {
+                    Button("Nuova Spesa") {
+                        router.openNewExpense()
+                    }
+                    .disabled(!authManager.isAuthenticated)
+                }
+            }
+            
+            CommandMenu("Navigazione") {
+                Button("Ricerca Rapida e Comandi") {
+                    commandPaletteState.toggle()
+                }
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(!authManager.isAuthenticated)
+                
+                Divider()
+                
+                Button("Aggiorna") {
+                    router.triggerRefresh()
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(!authManager.isAuthenticated)
+                
+                Button("Vai a Oggi") {
+                    router.triggerGoToToday()
+                }
+                .keyboardShortcut("t", modifiers: .command)
+                .disabled(!authManager.isAuthenticated)
+            }
         }
     }
 }

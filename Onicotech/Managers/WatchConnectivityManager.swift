@@ -32,16 +32,20 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
     }
     
     /// Synchronizes authentication token, active salon and backend server URL with the Apple Watch.
-    func syncState(token: String? = nil, salon: Salon? = nil) {
+    func syncState(token: String? = nil, salon: Salon? = nil, clearSalon: Bool = false) {
         if let token { self.currentToken = token }
-        if let salon { self.currentSalon = salon }
+        if clearSalon {
+            self.currentSalon = nil
+        } else if let salon {
+            self.currentSalon = salon
+        }
         
         #if canImport(WatchConnectivity)
         guard WCSession.isSupported(), let session, session.activationState == .activated else {
             return
         }
         
-        let tokenToSync = currentToken ?? UserDefaults.standard.string(forKey: StorageKeys.authToken) ?? ""
+        let tokenToSync = currentToken ?? TokenStorage.accessToken ?? ""
         var payload: [String: Any] = [
             "authToken": tokenToSync,
             "serverUrl": APIClient.baseServerURL
@@ -50,9 +54,9 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
         if let salon = currentSalon {
             payload["salonId"] = salon.id.uuidString
             payload["salonName"] = salon.name
-        } else if let savedSalonId = UserDefaults.standard.string(forKey: "selectedSalonId") {
+        } else if let savedSalonId = UserDefaults.standard.string(forKey: "selectedSalonId"), !savedSalonId.isEmpty {
             payload["salonId"] = savedSalonId
-            payload["salonName"] = "Tutte le Sedi"
+            payload["salonName"] = savedSalonId == "all" ? "Tutte le Sedi" : "Salone"
         }
         
         do {
@@ -74,11 +78,16 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
 // MARK: - WCSessionDelegate
 extension WatchConnectivityManager: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+        let isPaired = session.isPaired
+        let isInstalled = session.isWatchAppInstalled
+        let reachable = session.isReachable
+        let isActivated = (activationState == .activated)
+        
         Task { @MainActor in
-            self.isWatchPaired = session.isPaired
-            self.isWatchAppInstalled = session.isWatchAppInstalled
-            self.isReachable = session.isReachable
-            if activationState == .activated {
+            self.isWatchPaired = isPaired
+            self.isWatchAppInstalled = isInstalled
+            self.isReachable = reachable
+            if isActivated {
                 self.syncState()
             }
         }
@@ -94,26 +103,26 @@ extension WatchConnectivityManager: WCSessionDelegate {
     }
     
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
+        let reachable = session.isReachable
         Task { @MainActor in
-            self.isReachable = session.isReachable
+            self.isReachable = reachable
         }
     }
     
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any], replyHandler: @escaping ([String : Any]) -> Void) {
-        Task { @MainActor in
-            if message["request"] as? String == "syncState" {
-                let token = UserDefaults.standard.string(forKey: StorageKeys.authToken) ?? ""
-                var reply: [String: Any] = [
-                    "authToken": token,
-                    "serverUrl": APIClient.baseServerURL
-                ]
-                if let savedSalonId = UserDefaults.standard.string(forKey: "selectedSalonId") {
-                    reply["salonId"] = savedSalonId
-                }
-                replyHandler(reply)
-            } else {
-                replyHandler(["status": "ok"])
+        let requestType = message["request"] as? String
+        if requestType == "syncState" {
+            let token = TokenStorage.accessToken ?? ""
+            var reply: [String: Any] = [
+                "authToken": token,
+                "serverUrl": APIClient.baseServerURL
+            ]
+            if let savedSalonId = UserDefaults.standard.string(forKey: "selectedSalonId"), !savedSalonId.isEmpty {
+                reply["salonId"] = savedSalonId
             }
+            replyHandler(reply)
+        } else {
+            replyHandler(["status": "ok"])
         }
     }
 }

@@ -11,113 +11,141 @@ struct LoginView: View {
     @State private var forgotPasswordEmail = ""
     @State private var forgotPasswordNotice: String? = nil
     @State private var showNoticeAlert = false
+    @FocusState private var focusedField: Field?
+    
+    private enum Field: Hashable {
+        case email, password
+    }
+    
+    private var canSubmit: Bool {
+        !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !password.isEmpty &&
+        !isLoading
+    }
     
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                Spacer()
-                
-                // Logo or Title
-                VStack(spacing: 8) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 60))
-                        .foregroundStyle(.pink)
-                    Text("Onicotech")
-                        .font(.largeTitle)
-                        .fontWeight(.bold)
-                }
-                .padding(.bottom, 32)
-                
-                // Form
-                VStack(spacing: 16) {
-                    TextField("Email", text: $email)
-                        .textFieldStyle(.roundedBorder)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.emailAddress)
-                        #endif
+            ScrollView {
+                VStack(spacing: 24) {
+                    Spacer(minLength: 40)
                     
-                    SecureField("Password", text: $password)
-                        .textFieldStyle(.roundedBorder)
+                    // Logo & Title
+                    VStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 56))
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
+                        Text("Onicotech")
+                            .font(.largeTitle)
+                            .fontWeight(.bold)
+                        Text("Gestione salone e appuntamenti")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.bottom, 20)
                     
-                    HStack {
-                        Spacer()
-                        Button("Password dimenticata?") {
-                            forgotPasswordEmail = email
-                            showForgotPasswordAlert = true
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(.pink)
-                    }
-                }
-                .padding(.horizontal)
-                
-                // Error
-                if let errorMessage {
-                    Text(errorMessage)
-                        .foregroundStyle(.red)
-                        .font(.caption)
-                }
-                
-                // Login Button
-                Button {
-                    Task {
-                        await login()
-                    }
-                } label: {
-                    Group {
-                        if isLoading {
-                            ProgressView()
-                                .tint(.white)
-                        } else {
-                            Text("Accedi")
-                                .fontWeight(.semibold)
+                    // Form
+                    VStack(spacing: 16) {
+                        TextField("Email", text: $email)
+                            .textFieldStyle(.roundedBorder)
+                            .textContentType(.emailAddress)
+                            .emailKeyboard()
+                            .submitLabel(.next)
+                            .focused($focusedField, equals: .email)
+                            .onSubmit {
+                                focusedField = .password
+                            }
+                        
+                        SecureField("Password", text: $password)
+                            .textFieldStyle(.roundedBorder)
+                            .textContentType(.password)
+                            .submitLabel(.go)
+                            .focused($focusedField, equals: .password)
+                            .onSubmit {
+                                if canSubmit {
+                                    Task { await login() }
+                                }
+                            }
+                        
+                        HStack {
+                            Spacer()
+                            Button("Password dimenticata?") {
+                                forgotPasswordEmail = email
+                                showForgotPasswordAlert = true
+                            }
+                            .font(.footnote)
+                            .foregroundStyle(Color.accentColor)
                         }
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(Color.pink)
-                    .foregroundStyle(.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .contentShape(RoundedRectangle(cornerRadius: 12))
-                }
-                .padding(.horizontal)
-                .disabled(isLoading || email.isEmpty || password.isEmpty)
-                
-                // Biometrics
-                if authManager.canUseBiometrics {
+                    
+                    // Error
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .foregroundStyle(.red)
+                            .font(.caption)
+                            .multilineTextAlignment(.center)
+                    }
+                    
+                    // Login Button
                     Button {
                         Task {
-                            await loginWithBiometrics()
+                            await login()
                         }
                     } label: {
-                        HStack {
-                            Image(systemName: authManager.biometricsIconName)
-                            Text("Accedi con \(authManager.biometricsName)")
+                        Group {
+                            if isLoading {
+                                ProgressView()
+                                    .tint(.white)
+                            } else {
+                                Text("Accedi")
+                                    .fontWeight(.semibold)
+                            }
                         }
-                        .fontWeight(.medium)
-                        .foregroundStyle(.pink)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(canSubmit ? Color.accentColor : Color.secondary.opacity(0.3))
+                        .foregroundStyle(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .contentShape(RoundedRectangle(cornerRadius: 12))
                     }
-                    .disabled(isLoading)
+                    .buttonStyle(.plain)
+                    .disabled(!canSubmit)
+                    
+                    // Biometrics
+                    if authManager.canUseBiometrics {
+                        Button {
+                            Task {
+                                await loginWithBiometrics()
+                            }
+                        } label: {
+                            HStack {
+                                Image(systemName: authManager.biometricsIconName)
+                                Text("Accedi con \(authManager.biometricsName)")
+                            }
+                            .fontWeight(.medium)
+                            .foregroundStyle(Color.accentColor)
+                            .frame(minHeight: 44)
+                        }
+                        .disabled(isLoading)
+                    }
+                    
+                    // Register Link
+                    NavigationLink(destination: RegisterView()) {
+                        Text("Non hai un account? Registrati")
+                            .foregroundStyle(Color.accentColor)
+                            .frame(minHeight: 44)
+                    }
+                    .padding(.top, 4)
+                    
+                    Spacer(minLength: 40)
                 }
-                
-                // Register Link
-                NavigationLink(destination: RegisterView()) {
-                    Text("Non hai un account? Registrati")
-                        .foregroundStyle(.pink)
-                }
-                .padding(.top, 8)
-                
-                Spacer()
+                .padding(.horizontal, 24)
+                .frame(maxWidth: 420)
+                .frame(maxWidth: .infinity)
             }
-            .padding()
             .scrollDismissesKeyboard(.interactively)
             .alert("Recupero Password", isPresented: $showForgotPasswordAlert) {
                 TextField("Email del tuo account", text: $forgotPasswordEmail)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.emailAddress)
-                    #endif
+                    .emailKeyboard()
                 Button("Invia Link") {
                     Task {
                         await sendForgotPassword()
@@ -140,17 +168,13 @@ struct LoginView: View {
         guard !cleanEmail.isEmpty else { return }
         do {
             let msg = try await APIClient.shared.forgotPassword(email: cleanEmail)
-            await MainActor.run {
-                forgotPasswordNotice = msg
-                showNoticeAlert = true
-                Haptics.play(.success)
-            }
+            forgotPasswordNotice = msg
+            showNoticeAlert = true
+            Haptics.play(.success)
         } catch {
-            await MainActor.run {
-                forgotPasswordNotice = "Se l'indirizzo email inserito è registrato, riceverai a breve un link per reimpostare la tua password."
-                showNoticeAlert = true
-                Haptics.play(.light)
-            }
+            forgotPasswordNotice = "Se l'indirizzo email inserito è registrato, riceverai a breve un link per reimpostare la tua password."
+            showNoticeAlert = true
+            Haptics.play(.light)
         }
     }
     
@@ -158,7 +182,10 @@ struct LoginView: View {
         isLoading = true
         errorMessage = nil
         do {
-            try await authManager.login(email: email, password: password)
+            try await authManager.login(
+                email: email.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: password
+            )
             Haptics.play(.success)
         } catch {
             errorMessage = "Credenziali non valide o errore di connessione."
@@ -174,7 +201,7 @@ struct LoginView: View {
             try await authManager.loginWithBiometrics()
             Haptics.play(.success)
         } catch AuthError.biometricsCancelled {
-            // User cancelled FaceID, do not show error
+            // User cancelled biometrics, do not show error
         } catch let error as AuthError {
             errorMessage = error.localizedDescription
             Haptics.play(.error)

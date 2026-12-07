@@ -38,6 +38,31 @@ struct ServiceListView: View {
                                 Label("Elimina", systemImage: "trash")
                             }
                         }
+                        .contextMenu {
+                            Button {
+                                selectedService = service
+                            } label: {
+                                Label("Modifica Servizio", systemImage: "pencil")
+                            }
+                            
+                            Button {
+                                Task { await viewModel.toggleActive(service: service) }
+                            } label: {
+                                Label(
+                                    service.active ? "Disattiva Servizio" : "Attiva Servizio",
+                                    systemImage: service.active ? "pause.circle" : "checkmark.circle"
+                                )
+                            }
+                            
+                            Divider()
+                            
+                            Button(role: .destructive) {
+                                serviceToDelete = service
+                                showingDeleteAlert = true
+                            } label: {
+                                Label("Elimina", systemImage: "trash")
+                            }
+                        }
                     }
                 }
                 .refreshable {

@@ -66,14 +66,7 @@ struct Promotion: Identifiable, Codable, Hashable {
                 return date
             }
             if let str = try? container.decodeIfPresent(String.self, forKey: key) {
-                let formatter = DateFormatter()
-                formatter.dateFormat = "yyyy-MM-dd"
-                formatter.timeZone = TimeZone(secondsFromGMT: 0)
-                if let d = formatter.date(from: str) {
-                    return d
-                }
-                let isoFormatter = ISO8601DateFormatter()
-                return isoFormatter.date(from: str)
+                return DateFormatting.parseFlexibleAPIDate(str)
             }
             return nil
         }

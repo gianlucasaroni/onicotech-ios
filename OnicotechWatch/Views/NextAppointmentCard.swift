@@ -20,6 +20,7 @@ struct NextAppointmentCard: View {
             Text(appointment.clientName)
                 .font(.headline)
                 .fontWeight(.semibold)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
             
             Text(appointment.serviceName)
@@ -37,11 +38,12 @@ struct NextAppointmentCard: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(Color.yellow.opacity(0.2))
-                .foregroundStyle(.yellow)
+                .background(Color.red.opacity(0.2))
+                .foregroundStyle(.red)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(Color.blue.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 14))

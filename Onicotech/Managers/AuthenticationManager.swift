@@ -1,21 +1,25 @@
 import Foundation
-internal import LocalAuthentication
+import LocalAuthentication
 import Security
 import SwiftUI
 import Combine
 
-enum StorageKeys: Sendable {
-    nonisolated static let authToken = "authToken"
-    nonisolated static let refreshToken = "refreshToken"
-    nonisolated static let biometricEmail = "biometricEmail"
-    nonisolated static let biometricPassword = "biometricPassword"
-    nonisolated static let isBiometricsEnabled = "isBiometricsEnabled"
+nonisolated enum StorageKeys: Sendable {
+    static let authToken = "authToken"
+    static let refreshToken = "refreshToken"
+    static let biometricSessionToken = "biometricSessionToken"
+    static let isBiometricsEnabled = "isBiometricsEnabled"
+    
+    // Legacy keys purged during migration so plaintext passwords are never retained
+    fileprivate static let legacyBiometricEmail = "biometricEmail"
+    fileprivate static let legacyBiometricPassword = "biometricPassword"
 }
 
 @MainActor
 class AuthenticationManager: ObservableObject {
     @Published var isAuthenticated = false
     @Published var user: User?
+    @Published var isBiometricsEnabled = false
     @Published var hasBiometricsSaved = false
     @Published var biometricsType: LABiometryType = .none
     
@@ -26,7 +30,7 @@ class AuthenticationManager: ObservableObject {
     }
     
     var canUseBiometrics: Bool {
-        biometricsType != .none && hasBiometricsSaved
+        biometricsType != .none && isBiometricsEnabled && hasBiometricsSaved
     }
     
     var biometricsName: String {
@@ -48,9 +52,12 @@ class AuthenticationManager: ObservableObject {
     }
     
     init() {
+        // Purge any legacy plaintext biometric credentials from older versions
+        KeychainHelper.shared.delete(key: StorageKeys.legacyBiometricEmail)
+        KeychainHelper.shared.delete(key: StorageKeys.legacyBiometricPassword)
+        
         checkBiometrics()
-        self.hasBiometricsSaved = KeychainHelper.shared.readString(key: StorageKeys.biometricEmail) != nil &&
-                                  KeychainHelper.shared.readString(key: StorageKeys.biometricPassword) != nil
+        refreshBiometricState()
         
         // Listen for session expiry from APIClient
         sessionExpiredObserver = NotificationCenter.default.addObserver(
@@ -64,7 +71,8 @@ class AuthenticationManager: ObservableObject {
             }
         }
         
-        if let _ = UserDefaults.standard.string(forKey: StorageKeys.authToken) {
+        // Reading TokenStorage.accessToken also performs transparent one-time migration from UserDefaults
+        if TokenStorage.accessToken != nil {
             self.isAuthenticated = true
             
             Task {
@@ -72,9 +80,11 @@ class AuthenticationManager: ObservableObject {
                     let user = try await APIClient.shared.getProfile()
                     self.user = user
                     WatchConnectivityManager.shared.syncState()
-                } catch {
-                    print("Sessione scaduta o non valida: \(error)")
+                } catch APIError.sessionExpired {
                     self.logout()
+                } catch {
+                    // Preserve local session when offline or experiencing transient network/server errors
+                    print("Impossibile aggiornare il profilo (offline o errore temporaneo): \(error.localizedDescription)")
                 }
             }
         }
@@ -90,14 +100,6 @@ class AuthenticationManager: ObservableObject {
         let response = try await APIClient.shared.login(email: email, password: password)
         saveTokens(accessToken: response.token, refreshToken: response.refreshToken)
         
-        // Save credentials in Keychain for biometric quick-login if supported
-        if biometricsType != .none {
-            KeychainHelper.shared.saveString(key: StorageKeys.biometricEmail, value: email)
-            KeychainHelper.shared.saveString(key: StorageKeys.biometricPassword, value: password)
-            UserDefaults.standard.set(true, forKey: StorageKeys.isBiometricsEnabled)
-            self.hasBiometricsSaved = true
-        }
-        
         self.user = response.user
         self.isAuthenticated = true
     }
@@ -106,36 +108,85 @@ class AuthenticationManager: ObservableObject {
         let response = try await APIClient.shared.register(firstName: firstName, lastName: lastName, email: email, password: password)
         saveTokens(accessToken: response.token, refreshToken: response.refreshToken)
         
-        if biometricsType != .none {
-            KeychainHelper.shared.saveString(key: StorageKeys.biometricEmail, value: email)
-            KeychainHelper.shared.saveString(key: StorageKeys.biometricPassword, value: password)
-            UserDefaults.standard.set(true, forKey: StorageKeys.isBiometricsEnabled)
-            self.hasBiometricsSaved = true
-        }
-        
         self.user = response.user
         self.isAuthenticated = true
     }
     
     func logout() {
-        UserDefaults.standard.removeObject(forKey: StorageKeys.authToken)
-        UserDefaults.standard.removeObject(forKey: StorageKeys.refreshToken)
+        TokenStorage.clearTokens()
+        clearBiometrics()
         self.isAuthenticated = false
         self.user = nil
         WatchConnectivityManager.shared.syncState(token: "")
     }
     
     func clearBiometrics() {
-        KeychainHelper.shared.delete(key: StorageKeys.biometricEmail)
-        KeychainHelper.shared.delete(key: StorageKeys.biometricPassword)
+        KeychainHelper.shared.delete(key: StorageKeys.biometricSessionToken)
+        KeychainHelper.shared.delete(key: StorageKeys.legacyBiometricEmail)
+        KeychainHelper.shared.delete(key: StorageKeys.legacyBiometricPassword)
         UserDefaults.standard.removeObject(forKey: StorageKeys.isBiometricsEnabled)
+        self.isBiometricsEnabled = false
         self.hasBiometricsSaved = false
     }
     
+    /// Enables or disables opt-in biometric session unlock using a biometry-protected Keychain refresh token.
+    func setBiometricsEnabled(_ enabled: Bool) async throws {
+        guard enabled else {
+            clearBiometrics()
+            return
+        }
+        
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+            throw AuthError.biometricsNotAvailable
+        }
+        
+        guard let refreshToken = TokenStorage.refreshToken, !refreshToken.isEmpty else {
+            throw AuthError.noSavedCredentials
+        }
+        
+        let reason = "Abilita l'accesso rapido con \(biometricsName)"
+        do {
+            let verified = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            guard verified else { throw AuthError.biometricsFailed }
+        } catch let laError as LAError where laError.code == .userCancel || laError.code == .appCancel || laError.code == .systemCancel {
+            throw AuthError.biometricsCancelled
+        } catch let authError as AuthError {
+            throw authError
+        } catch {
+            throw AuthError.biometricsFailed
+        }
+        
+        guard KeychainHelper.shared.saveBiometricProtectedString(
+            key: StorageKeys.biometricSessionToken,
+            value: refreshToken
+        ) else {
+            throw AuthError.biometricsFailed
+        }
+        
+        UserDefaults.standard.set(true, forKey: StorageKeys.isBiometricsEnabled)
+        self.isBiometricsEnabled = true
+        self.hasBiometricsSaved = true
+    }
+    
     private func saveTokens(accessToken: String, refreshToken: String) {
-        UserDefaults.standard.set(accessToken, forKey: StorageKeys.authToken)
-        UserDefaults.standard.set(refreshToken, forKey: StorageKeys.refreshToken)
+        TokenStorage.saveTokens(accessToken: accessToken, refreshToken: refreshToken)
+        if isBiometricsEnabled {
+            KeychainHelper.shared.saveBiometricProtectedString(
+                key: StorageKeys.biometricSessionToken,
+                value: refreshToken
+            )
+            hasBiometricsSaved = true
+        }
         WatchConnectivityManager.shared.syncState(token: accessToken)
+    }
+    
+    private func refreshBiometricState() {
+        let optedIn = UserDefaults.standard.bool(forKey: StorageKeys.isBiometricsEnabled)
+        let hasItem = KeychainHelper.shared.hasBiometricProtectedItem(key: StorageKeys.biometricSessionToken)
+        self.hasBiometricsSaved = hasItem
+        self.isBiometricsEnabled = optedIn && hasItem
     }
     
     // MARK: - Biometrics
@@ -158,8 +209,7 @@ class AuthenticationManager: ObservableObject {
             throw AuthError.biometricsNotAvailable
         }
         
-        guard let email = KeychainHelper.shared.readString(key: StorageKeys.biometricEmail),
-              let password = KeychainHelper.shared.readString(key: StorageKeys.biometricPassword) else {
+        guard isBiometricsEnabled && KeychainHelper.shared.hasBiometricProtectedItem(key: StorageKeys.biometricSessionToken) else {
             throw AuthError.noSavedCredentials
         }
         
@@ -178,11 +228,23 @@ class AuthenticationManager: ObservableObject {
             throw AuthError.biometricsFailed
         }
         
+        guard let biometricRefreshToken = KeychainHelper.shared.readBiometricProtectedString(
+            key: StorageKeys.biometricSessionToken,
+            context: context
+        ), !biometricRefreshToken.isEmpty else {
+            clearBiometrics()
+            throw AuthError.noSavedCredentials
+        }
+        
         do {
-            let response = try await APIClient.shared.login(email: email, password: password)
-            saveTokens(accessToken: response.token, refreshToken: response.refreshToken)
-            self.user = response.user
+            let refreshed = try await APIClient.shared.refreshSession(using: biometricRefreshToken)
+            saveTokens(accessToken: refreshed.token, refreshToken: refreshed.refreshToken)
+            let profile = try await APIClient.shared.getProfile()
+            self.user = profile
             self.isAuthenticated = true
+        } catch APIError.sessionExpired {
+            clearBiometrics()
+            throw AuthError.credentialsInvalid
         } catch {
             throw AuthError.credentialsInvalid
         }
@@ -207,7 +269,7 @@ enum AuthError: LocalizedError {
         case .noSavedCredentials:
             return "Nessuna credenziale salvata per l'accesso rapido. Effettua l'accesso con email e password."
         case .credentialsInvalid:
-            return "Credenziali salvate non più valide. Inserisci nuovamente email e password."
+            return "Sessione biometrica scaduta. Inserisci nuovamente email e password."
         }
     }
 }

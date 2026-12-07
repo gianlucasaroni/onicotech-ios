@@ -1,4 +1,9 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 extension Color {
     /// Cross-platform background color (equivalent to iOS systemBackground)
@@ -19,13 +24,28 @@ extension Color {
         #endif
     }
     
-    /// Cross-platform secondary grouped background color
+    /// Cross-platform secondary grouped background color (elevated surface in Dark Mode)
     static var secondaryGroupedBackgroundCompat: Color {
         #if os(iOS)
         Color(.secondarySystemGroupedBackground)
         #else
         Color(nsColor: .controlBackgroundColor)
         #endif
+    }
+    
+    /// Subtle hairline border for cards so surfaces stay crisp in Dark Mode
+    static var cardBorderHairline: Color {
+        Color.primary.opacity(0.08)
+    }
+    
+    /// WCAG AA compliant green fill for white-text CTAs (>= 5.0:1 contrast ratio)
+    static var ctaGreen: Color {
+        Color(hex: "#15803D")
+    }
+    
+    /// Unified allergy/safety warning semantic color
+    static var allergyAlert: Color {
+        .red
     }
     
     /// Initializes a Color from a hexadecimal string (e.g., "#9333EA", "9333EA", "#FFF")
@@ -54,3 +74,16 @@ extension Color {
     }
 }
 
+extension AppointmentStatus {
+    /// Strict semantic status color decoupled from staff color.
+    var semanticColor: Color {
+        switch self {
+        case .scheduled: return .blue
+        case .pending: return .orange
+        case .completed: return .green
+        case .rescheduled: return .purple
+        case .cancelled: return .red
+        case .expired: return .gray
+        }
+    }
+}

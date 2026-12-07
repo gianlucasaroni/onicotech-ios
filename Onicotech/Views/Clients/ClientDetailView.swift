@@ -27,15 +27,14 @@ struct ClientDetailView: View {
     @State private var appointments: [Appointment] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var showError = false
     @State private var selectedFilter: AppointmentFilter = .upcoming
     @State private var showingEditSheet = false
     @State private var showingDeleteAlert = false
     @State private var isDeleting = false
     @Environment(\.dismiss) private var dismiss
-    @State private var photos: [Photo] = []
     @State private var selectedPhoto: Photo?
     @State private var showingAddAppointmentSheet = false
-    @State private var selectedAppointment: Appointment?
     @State private var appointmentViewModel = AppointmentViewModel()
     @State private var allPromotions: [Promotion] = []
     @State private var nailPhotos: [Photo] = []
@@ -142,11 +141,11 @@ struct ClientDetailView: View {
                     }
                 }
                 
-                if (client.nailType == nil || client.nailType!.isEmpty) &&
-                   (client.allergies == nil || client.allergies!.isEmpty) &&
-                   (client.preferredShape == nil || client.preferredShape!.isEmpty) &&
-                   (client.technicalNotes == nil || client.technicalNotes!.isEmpty) &&
-                   (client.customerTag == nil || client.customerTag!.isEmpty) {
+                if (client.nailType ?? "").isEmpty &&
+                   (client.allergies ?? "").isEmpty &&
+                   (client.preferredShape ?? "").isEmpty &&
+                   (client.technicalNotes ?? "").isEmpty &&
+                   (client.customerTag ?? "").isEmpty {
                     Button {
                         showingEditSheet = true
                     } label: {
@@ -169,9 +168,12 @@ struct ClientDetailView: View {
                             Text(phone)
                                 .font(.system(.body, design: .monospaced))
                                 .foregroundStyle(.secondary)
-                        } else {
-                            Link(phone, destination: URL(string: "tel:\(phone)")!)
+                        } else if let telURL = ContactURLHelper.telURL(from: phone) {
+                            Link(phone, destination: telURL)
                                 .foregroundStyle(.blue)
+                        } else {
+                            Text(phone)
+                                .foregroundStyle(.primary)
                         }
                     }
                 }
@@ -180,8 +182,13 @@ struct ClientDetailView: View {
                     HStack {
                         Label("Email", systemImage: "envelope")
                         Spacer()
-                        Link(email, destination: URL(string: "mailto:\(email)")!)
-                            .foregroundStyle(.blue)
+                        if let mailURL = ContactURLHelper.mailtoURL(from: email) {
+                            Link(email, destination: mailURL)
+                                .foregroundStyle(.blue)
+                        } else {
+                            Text(email)
+                                .foregroundStyle(.primary)
+                        }
                     }
                 }
                 
@@ -257,7 +264,9 @@ struct ClientDetailView: View {
                     }
                 } else {
                     // Show the timeline/tiled view with filtered photos
-                    TimelineGalleryView(photos: filteredNailPhotos)
+                    TimelineGalleryView(photos: filteredNailPhotos) { photo in
+                        selectedPhoto = photo
+                    }
                 }
             }
             .listRowBackground(Color.secondary.opacity(0.03))
@@ -287,11 +296,17 @@ struct ClientDetailView: View {
                     .frame(minHeight: 150)
                 } else {
                     ForEach(filteredAppointments) { appointment in
-                        AppointmentRowCompact(appointment: appointment)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                selectedAppointment = appointment
+                        if let appointmentId = appointment.id {
+                            NavigationLink(destination: AppointmentDetailView(
+                                appointmentId: appointmentId,
+                                initialAppointment: appointment,
+                                viewModel: appointmentViewModel
+                            )) {
+                                AppointmentRowCompact(appointment: appointment)
                             }
+                        } else {
+                            AppointmentRowCompact(appointment: appointment)
+                        }
                     }
                 }
             } header: {
@@ -321,6 +336,7 @@ struct ClientDetailView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+                .accessibilityLabel("Azioni cliente")
             }
         }
         .sheet(isPresented: $showingEditSheet) {
@@ -342,15 +358,20 @@ struct ClientDetailView: View {
                 }
             }
         } message: {
-            Text("Sei sicura di voler eliminare definitivamente \(client.fullName)?")
+            Text("Vuoi eliminare definitivamente \(client.fullName)?")
+        }
+        .alert("Errore", isPresented: $showError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(errorMessage ?? "Si è verificato un errore durante il caricamento.")
         }
 #if os(iOS)
         .fullScreenCover(item: $selectedPhoto) { photo in
-            FullscreenPhotoViewer(photos: photos, initialPhoto: photo, title: "Galleria Cliente")
+            FullscreenPhotoViewer(photos: nailPhotos, initialPhoto: photo, title: "Galleria Cliente")
         }
 #else
         .sheet(item: $selectedPhoto) { photo in
-            FullscreenPhotoViewer(photos: photos, initialPhoto: photo, title: "Galleria Cliente")
+            FullscreenPhotoViewer(photos: nailPhotos, initialPhoto: photo, title: "Galleria Cliente")
         }
 #endif
         .sheet(isPresented: $showingAddAppointmentSheet) {
@@ -361,27 +382,15 @@ struct ClientDetailView: View {
                 preselectedClientId: client.id
             )
         }
-        .sheet(item: $selectedAppointment) { appointment in
-            NavigationStack {
-                AppointmentDetailView(
-                    appointmentId: appointment.id!,
-                    initialAppointment: appointment,
-                    viewModel: appointmentViewModel,
-                    isModal: true
-                )
-            }
-        }
         .refreshable {
             Haptics.play(.light)
             await loadAppointments()
-            await loadPhotos()
             await loadPromotions()
             await loadNailPhotos()
             Haptics.play(.success)
         }
         .task {
             await loadAppointments()
-            await loadPhotos()
             await loadPromotions()
             await loadNailPhotos()
         }
@@ -410,24 +419,16 @@ struct ClientDetailView: View {
             appointments = try await APIClient.shared.getClientAppointments(clientId: clientId)
         } catch {
             errorMessage = error.localizedDescription
+            showError = true
         }
         isLoading = false
-    }
-    
-    private func loadPhotos() async {
-        do {
-            guard let clientId = client.id else { return }
-            photos = try await APIClient.shared.getClientPhotos(clientId: clientId)
-        } catch {
-            print("Error loading client photos: \(error)")
-        }
     }
     
     private func loadPromotions() async {
         do {
             allPromotions = try await APIClient.shared.getActivePromotions()
         } catch {
-            print("Error loading promotions: \(error)")
+            // Non-blocking supplementary promotions
         }
     }
     
@@ -436,27 +437,23 @@ struct ClientDetailView: View {
         do {
             guard let clientId = client.id else { return }
             nailPhotos = try await APIClient.shared.getClientNailPhotos(clientId: clientId)
-            // Also reset loading flag if needed
         } catch {
-            print("Error loading nail photos: \(error)")
+            errorMessage = error.localizedDescription
+            showError = true
             nailPhotos = []
         }
         isLoadingNailPhotos = false
     }
     
     private func currentDateString() -> String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: .now)
+        DateFormatter.iso8601DateOnly.string(from: .now)
     }
 }
 
 // MARK: - Timeline Gallery View
 struct TimelineGalleryView: View {
     let photos: [Photo]
-    
-    @State private var showingFullscreen = false
-    @State private var selectedPhoto: Photo?
+    let onSelectPhoto: (Photo) -> Void
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -464,7 +461,7 @@ struct TimelineGalleryView: View {
             HStack {
                 Image(systemName: "photo.on.rectangle")
                     .font(.caption)
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(Color.accentColor)
                 
                 Text("\(photos.count) foto appuntamento")
                     .font(.subheadline.bold())
@@ -473,48 +470,52 @@ struct TimelineGalleryView: View {
                 Spacer()
             }
             
-            // Photo grid in 2 columns
+            // Photo grid
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 80))], spacing: 10) {
                 ForEach(photos) { photo in
-                    VStack(alignment: .center, spacing: 6) {
-                        KFImage(URL(string: photo.thumbnailUrl))
-                            .placeholder {
-                                Rectangle()
-                                    .fill(Color.gray.opacity(0.1))
-                                    .aspectRatio(1, contentMode: .fill)
+                    Button {
+                        Haptics.play(.light)
+                        onSelectPhoto(photo)
+                    } label: {
+                        VStack(alignment: .center, spacing: 6) {
+                            KFImage(URL(string: photo.thumbnailUrl))
+                                .placeholder {
+                                    Rectangle()
+                                        .fill(Color.gray.opacity(0.1))
+                                        .aspectRatio(1, contentMode: .fill)
+                                }
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 80, height: 80)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                            
+                            // Type badge
+                            HStack(spacing: 4) {
+                                Image(systemName: badgeIconForType(photo.type))
+                                    .font(.caption2)
+                                    .foregroundStyle(.white)
+                                    .padding(3)
+                                    .background(Color.black.opacity(0.6))
+                                    .clipShape(Circle())
+                                Text(typeLabel(photo.type))
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 80, height: 80)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                        
-                        // Type badge
-                        HStack {
-                            Image(systemName: badgeIconForType(photo.type))
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white)
-                                .padding(4)
-                                .background(Color.black.opacity(0.6))
-                                .clipShape(Circle())
-                            Text(typeLabel(photo.type))
-                                .font(.system(size: 8))
-                                .fontWeight(.medium)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.1))
+                            .clipShape(Capsule())
                         }
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2)
-                        .background(Color.blue.opacity(0.1))
-                        .clipShape(Capsule())
                     }
-                    .onTapGesture {
-                        selectedPhoto = photo
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Foto \(typeLabel(photo.type))")
+                    .accessibilityHint("Tocca per aprire a schermo intero")
                     .contextMenu {
                         Button {
-                            selectedPhoto = photo
+                            onSelectPhoto(photo)
                         } label: {
-                            Label("Visualizza Dettagli", systemImage: "info.circle")
+                            Label("Apri a schermo intero", systemImage: "arrow.up.left.and.arrow.down.right")
                         }
                     }
                 }
@@ -523,13 +524,6 @@ struct TimelineGalleryView: View {
         .padding(10)
         .background(Color.secondary.opacity(0.05))
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .sheet(item: $selectedPhoto) { photo in
-            FullscreenPhotoViewer(
-                photos: photos,
-                initialPhoto: photo,
-                title: "Foto Unghie"
-            )
-        }
     }
     
     private func typeLabel(_ type: String) -> String {
@@ -554,15 +548,7 @@ struct AppointmentRowCompact: View {
     let appointment: Appointment
     
     var statusColor: Color {
-        switch appointment.status {
-        case .scheduled: return .blue
-        case .pending: return .orange
-        case .completed: return .green
-        case .rescheduled: return .purple
-        case .cancelled: return .red
-        case .expired: return .gray
-        case .none: return .gray
-        }
+        appointment.status?.semanticColor ?? .gray
     }
     
     var body: some View {
@@ -604,9 +590,10 @@ struct AppointmentRowCompact: View {
             
             Spacer()
             
-            Text(appointment.formattedTotalPrice)
+            Text(appointment.formattedFinalPrice)
                 .font(.subheadline)
                 .fontWeight(.medium)
+                .monospacedDigit()
             
             Image(systemName: "chevron.right")
                 .font(.caption)

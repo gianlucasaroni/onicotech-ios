@@ -29,6 +29,12 @@ class AppointmentViewModel {
     var showError = false
     var selectedDate: Date = .now
     var viewMode: AppointmentViewMode = .week
+    var statusFilter: AppointmentStatus? = nil
+    
+    var displayedDayAppointments: [Appointment] {
+        guard let filter = statusFilter else { return appointments }
+        return appointments.filter { $0.status == filter }
+    }
     
     private let api = APIClient.shared
     private var lastLoadedSalonId: UUID?
@@ -182,15 +188,12 @@ class AppointmentViewModel {
     
     private func updateWidgetSchedule(with appointments: [Appointment]) {
         let now = Date()
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
         
         let upcoming = appointments
             .filter { $0.status != .completed && $0.status != .cancelled && $0.status != .expired }
             .compactMap { apt -> Date? in
                 let dateString = "\(apt.date) \(apt.startTime)"
-                return formatter.date(from: dateString)
+                return DateFormatting.isoDateTimeMinutesFormatter.date(from: dateString)
             }
             .filter { $0 > now }
             .sorted()
@@ -325,6 +328,29 @@ class AppointmentViewModel {
         
         return await updateAppointment(id: id, request: request)
     }
+    
+    func checkoutAppointment(id: UUID, request: CheckoutAppointmentRequest) async -> Appointment? {
+        do {
+            let updated = try await api.checkoutAppointment(id: id, request)
+            if let index = appointments.firstIndex(where: { $0.id == id }) {
+                var enriched = updated
+                if enriched.client == nil { enriched.client = appointments[index].client }
+                if enriched.salon == nil { enriched.salon = appointments[index].salon }
+                if enriched.staffMember == nil { enriched.staffMember = appointments[index].staffMember }
+                appointments[index] = enriched
+                CalendarManager.shared.syncAppointment(enriched)
+                updateWidgetSchedule(with: appointments)
+                return enriched
+            } else {
+                updateWidgetSchedule(with: appointments)
+                return updated
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            showError = true
+            return nil
+        }
+    }
 }
 
 class CalendarManager: ObservableObject {
@@ -333,10 +359,6 @@ class CalendarManager: ObservableObject {
     private let eventStore = EKEventStore()
     
     @Published var predefinedCalendars: [EKCalendar] = []
-    
-    // UserDefaults keys
-    private let calendarIdKey = "selectedCalendarId"
-    private let syncEnabledKey = "isCalendarSyncEnabled"
     
     // Sync settings
     @AppStorage("isCalendarSyncEnabled") var isSyncEnabled: Bool = false
@@ -386,8 +408,9 @@ class CalendarManager: ObservableObject {
         
         guard let calendar = eventStore.calendar(withIdentifier: selectedCalendarId) else { return }
         
+        guard let appointmentId = appointment.id else { return }
         // Check if event already exists locally (mapped)
-        let eventIdKey = "appt_event_\(appointment.id!.uuidString)"
+        let eventIdKey = "appt_event_\(appointmentId.uuidString)"
         let existingEventId = UserDefaults.standard.string(forKey: eventIdKey)
         
         let event: EKEvent
@@ -398,26 +421,25 @@ class CalendarManager: ObservableObject {
         }
         
         // Update event details
-        let clientName = "\(appointment.client?.firstName ?? "Cliente") \(appointment.client?.lastName ?? "")"
-        event.title = "Appt: \(clientName)"
+        let clientName = "\(appointment.client?.firstName ?? "Cliente") \(appointment.client?.lastName ?? "")".trimmingCharacters(in: .whitespaces)
+        event.title = "Appuntamento: \(clientName)"
         
         // Build description
         var description = ""
         var totalDuration = 0
-        var totalPrice = 0.0
+        var totalPriceCents = 0
         
         if let services = appointment.services {
             description += "Servizi:\n"
             for service in services {
-                let priceDecimal = Double(service.price) / 100.0
-                description += "- \(service.name) (\(String(format: "%.2f", priceDecimal))€)\n"
+                description += "- \(service.name) (\(service.formattedPrice))\n"
                 totalDuration += service.duration
-                totalPrice += priceDecimal
+                totalPriceCents += service.price
             }
             description += "\n"
         }
         
-        description += "Totale: \(String(format: "%.2f", totalPrice))€\n"
+        description += "Totale: \(CurrencyFormatting.euros(fromCents: totalPriceCents))\n"
         
         if let notes = appointment.notes, !notes.isEmpty {
             description += "\nNote:\n\(notes)"
@@ -427,9 +449,7 @@ class CalendarManager: ObservableObject {
         event.calendar = calendar
         
         // Parse date
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        if let startDate = formatter.date(from: "\(appointment.date) \(appointment.startTime)") {
+        if let startDate = DateFormatting.isoDateTimeMinutesFormatter.date(from: "\(appointment.date) \(appointment.startTime)") {
             event.startDate = startDate
             
             // Default to 60 min if 0/undefined

@@ -56,20 +56,25 @@ struct PhotoHorizontalList<P: ViewablePhoto>: View {
                         }
                     }
                     
-                    ForEach(photos) { photo in
+                    ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
                         ZStack(alignment: .topTrailing) {
-                            KFImage(URL(string: photo.thumbnailUrl))
-                                .placeholder {
-                                    ProgressView()
-                                        .frame(width: size, height: size)
-                                }
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: size, height: size)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .onTapGesture {
-                                    onPhotoSelected?(photo)
-                                }
+                            Button {
+                                Haptics.play(.light)
+                                onPhotoSelected?(photo)
+                            } label: {
+                                KFImage(URL(string: photo.thumbnailUrl))
+                                    .placeholder {
+                                        ProgressView()
+                                            .frame(width: size, height: size)
+                                    }
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: size, height: size)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Foto \(index + 1) di \(photos.count)")
+                            .accessibilityHint("Tocca per aprire a schermo intero")
                             
                             if let onPhotoDeleted {
                                 Button {
@@ -82,7 +87,8 @@ struct PhotoHorizontalList<P: ViewablePhoto>: View {
                                         .frame(minWidth: 44, minHeight: 44)
                                         .contentShape(Rectangle())
                                 }
-                                .accessibilityLabel("Elimina foto")
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Elimina foto \(index + 1)")
                                 .offset(x: 10, y: -10)
                             }
                         }
@@ -99,13 +105,30 @@ struct PhotoHorizontalList<P: ViewablePhoto>: View {
 struct FullscreenPhotoViewer<P: ViewablePhoto>: View {
     let photos: [P]
     let title: String
+    var onDelete: ((P) -> Void)? = nil
+    
     @State private var selection: P
+    @State private var showingDeleteConfirm = false
     @Environment(\.dismiss) private var dismiss
     
-    init(photos: [P], initialPhoto: P, title: String = "Galleria") {
+    init(photos: [P], initialPhoto: P, title: String = "Galleria", onDelete: ((P) -> Void)? = nil) {
         self.photos = photos
         self.title = title
+        self.onDelete = onDelete
         self._selection = State(initialValue: initialPhoto)
+    }
+    
+    private var currentIndex: Int {
+        photos.firstIndex(of: selection) ?? 0
+    }
+    
+    private var counterTitle: String {
+        guard !photos.isEmpty else { return title }
+        return "\(title) (\(currentIndex + 1) / \(photos.count))"
+    }
+    
+    private var currentPhotoURL: URL? {
+        URL(string: selection.originalUrl)
     }
     
     var body: some View {
@@ -119,35 +142,131 @@ struct FullscreenPhotoViewer<P: ViewablePhoto>: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             .background(Color.black)
-            .navigationTitle(title)
+            .navigationTitle(counterTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Chiudi") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if let url = currentPhotoURL {
+                        ShareLink(item: url) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Condividi foto")
+                    }
+                    if onDelete != nil {
+                        Button(role: .destructive) {
+                            showingDeleteConfirm = true
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .accessibilityLabel("Elimina foto")
+                    }
                 }
             }
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbarBackground(Color.black.opacity(0.8), for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
             #else
-            TabView(selection: $selection) {
-                ForEach(photos) { photo in
-                    KFImage(URL(string: photo.originalUrl))
-                        .resizable()
-                        .scaledToFit()
-                        .tag(photo)
+            ZStack {
+                Color.black.ignoresSafeArea()
+                
+                KFImage(currentPhotoURL)
+                    .placeholder {
+                        ProgressView()
+                            .tint(.white)
+                    }
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding()
+                
+                if photos.count > 1 {
+                    HStack {
+                        Button {
+                            navigatePhoto(by: -1)
+                        } label: {
+                            Image(systemName: "chevron.left.circle.fill")
+                                .font(.title)
+                                .foregroundStyle(.white.opacity(0.85))
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(currentIndex <= 0)
+                        .opacity(currentIndex <= 0 ? 0.3 : 1)
+                        .accessibilityLabel("Foto precedente")
+                        
+                        Spacer()
+                        
+                        Button {
+                            navigatePhoto(by: 1)
+                        } label: {
+                            Image(systemName: "chevron.right.circle.fill")
+                                .font(.title)
+                                .foregroundStyle(.white.opacity(0.85))
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(currentIndex >= photos.count - 1)
+                        .opacity(currentIndex >= photos.count - 1 ? 0.3 : 1)
+                        .accessibilityLabel("Foto successiva")
+                    }
+                    .padding(.horizontal, 16)
                 }
             }
-            .background(Color.black)
-            .navigationTitle(title)
+            .frame(minWidth: 640, minHeight: 480)
+            .navigationTitle(counterTitle)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Chiudi") { dismiss() }
                 }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if let url = currentPhotoURL {
+                        ShareLink(item: url) {
+                            Label("Condividi", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    if onDelete != nil {
+                        Button(role: .destructive) {
+                            showingDeleteConfirm = true
+                        } label: {
+                            Label("Elimina", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+            .onKeyPress(.leftArrow) {
+                navigatePhoto(by: -1)
+                return .handled
+            }
+            .onKeyPress(.rightArrow) {
+                navigatePhoto(by: 1)
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                dismiss()
+                return .handled
             }
             #endif
         }
         .preferredColorScheme(.dark)
+        .alert("Eliminare questa foto?", isPresented: $showingDeleteConfirm) {
+            Button("Annulla", role: .cancel) { }
+            Button("Elimina", role: .destructive) {
+                let target = selection
+                onDelete?(target)
+                dismiss()
+            }
+        } message: {
+            Text("La foto verrà eliminata definitivamente.")
+        }
+    }
+    
+    private func navigatePhoto(by delta: Int) {
+        let nextIndex = currentIndex + delta
+        guard photos.indices.contains(nextIndex) else { return }
+        selection = photos[nextIndex]
     }
 }
 
@@ -217,7 +336,9 @@ struct PhotoSourcePickerModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .confirmationDialog("Scegli origine foto", isPresented: $showSourcePicker, titleVisibility: .visible) {
+                #if os(iOS)
                 Button("Fotocamera") { showCamera = true }
+                #endif
                 Button("Galleria") { showGallery = true }
                 Button("Annulla", role: .cancel) {}
             }

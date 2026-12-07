@@ -1,5 +1,11 @@
 import SwiftUI
 import PhotosUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+import UniformTypeIdentifiers
+#endif
 
 #if os(iOS)
 // Photo Library Picker (existing)
@@ -91,37 +97,66 @@ struct CameraPicker: UIViewControllerRepresentable {
 struct ImagePicker: View {
     @Binding var imageData: Data?
     @Environment(\.dismiss) private var dismiss
+    @State private var isImporting = false
+    @State private var importError: String? = nil
     
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 16) {
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.largeTitle)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            
             Text("Seleziona un'immagine")
                 .font(.headline)
             
-            Button("Scegli file...") {
-                selectFile()
+            if let importError {
+                Text(importError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
             }
-            .buttonStyle(.borderedProminent)
             
-            Button("Annulla") {
-                dismiss()
+            HStack(spacing: 12) {
+                Button("Annulla") {
+                    dismiss()
+                }
+                
+                Button("Scegli file...") {
+                    isImporting = true
+                }
+                .buttonStyle(.borderedProminent)
             }
         }
-        .padding(40)
-        .frame(minWidth: 300, minHeight: 200)
+        .padding(32)
+        .frame(minWidth: 320, minHeight: 200)
         .onAppear {
-            selectFile()
+            isImporting = true
         }
-    }
-    
-    private func selectFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        
-        if panel.runModal() == .OK, let url = panel.url {
-            imageData = try? Data(contentsOf: url)
-            dismiss()
+        .fileImporter(
+            isPresented: $isImporting,
+            allowedContentTypes: [.image],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else {
+                    dismiss()
+                    return
+                }
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer {
+                    if accessed { url.stopAccessingSecurityScopedResource() }
+                }
+                do {
+                    imageData = try Data(contentsOf: url)
+                    dismiss()
+                } catch {
+                    importError = "Impossibile leggere il file selezionato."
+                }
+            case .failure(let error):
+                importError = error.localizedDescription
+            }
         }
     }
 }

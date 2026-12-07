@@ -9,14 +9,26 @@ struct AppointmentSlotContext: Identifiable {
 struct AppointmentListView: View {
     @EnvironmentObject var salonManager: SalonManager
     @Environment(\.commandPaletteState) private var commandPaletteState
+    @Environment(\.navigationRouter) private var router
     @State private var viewModel = AppointmentViewModel()
     @State private var newAppointmentSlot: AppointmentSlotContext?
-    @State private var selectedAppointment: Appointment?
+    @State private var pushedAppointment: Appointment?
+    @State private var checkoutAppointment: Appointment?
     @State private var showingDeleteAlert = false
     @State private var appointmentToDelete: Appointment?
     
     @State private var isCalendarExpanded = true
     @AppStorage("appointmentViewMode") private var storedViewMode: AppointmentViewMode = .week
+    
+    private var emptyDayDescription: String {
+        if let filter = viewModel.statusFilter {
+            return "Nessun appuntamento con stato \"\(filter.displayName)\" in questa data."
+        }
+        if let salon = salonManager.selectedSalon {
+            return "Non ci sono appuntamenti per questa data nella sede \(salon.name)."
+        }
+        return "Non ci sono appuntamenti per questa data in nessuna sede."
+    }
     
     var body: some View {
         VStack(spacing: 0) {
@@ -31,12 +43,38 @@ struct AppointmentListView: View {
             .padding(.bottom, 6)
             .background(Color.systemBackgroundCompat)
             
+            // Optional Active Status Filter Banner (e.g., from Dashboard Pending Banner)
+            if let statusFilter = viewModel.statusFilter {
+                HStack(spacing: 8) {
+                    Image(systemName: statusFilter.iconName)
+                        .foregroundStyle(statusFilter.semanticColor)
+                    Text("Filtro attivo: \(statusFilter.displayName)")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Button("Mostra tutti") {
+                        Haptics.play(.selection)
+                        viewModel.statusFilter = nil
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(statusFilter.semanticColor.opacity(0.12))
+            }
+            
             if viewModel.viewMode == .week {
-                // MARK: - Settimana View (Stile Calendario iOS)
+                // MARK: - Settimana View (Stile Calendario)
                 AppointmentWeekView(
                     viewModel: viewModel,
                     onAddAppointment: { date, time in
                         newAppointmentSlot = AppointmentSlotContext(date: date, time: time)
+                    },
+                    onSelectAppointment: { appt in
+                        pushedAppointment = appt
+                    },
+                    onCheckoutAppointment: { appt in
+                        checkoutAppointment = appt
                     }
                 )
             } else {
@@ -45,7 +83,17 @@ struct AppointmentListView: View {
             }
         }
         .navigationTitle("Appuntamenti")
+        .navigationDestination(item: $pushedAppointment) { appt in
+            AppointmentDetailView(
+                appointmentId: appt.id ?? UUID(),
+                initialAppointment: appt,
+                viewModel: viewModel
+            )
+        }
         .toolbar {
+            ToolbarItem(placement: .automatic) {
+                CommandPaletteToolbarButton()
+            }
             ToolbarItem(placement: .automatic) {
                 SalonPickerMenu {
                     Haptics.play(.selection)
@@ -72,6 +120,9 @@ struct AppointmentListView: View {
             )
             .id(slot.id)
         }
+        .sheet(item: $checkoutAppointment) { appt in
+            AppointmentCheckoutSheet(appointment: appt, viewModel: viewModel)
+        }
         .alert("Eliminare l'appuntamento?", isPresented: $showingDeleteAlert) {
             Button("Annulla", role: .cancel) { }
             Button("Elimina", role: .destructive) {
@@ -90,17 +141,31 @@ struct AppointmentListView: View {
         }
         .onAppear {
             viewModel.viewMode = storedViewMode
-            configureCommandPalette()
+            consumeRouterIntents()
         }
         .onChange(of: viewModel.viewMode) { _, newMode in
             storedViewMode = newMode
         }
+        .onChange(of: router?.pendingAppointmentDate) { _, _ in
+            consumeRouterIntents()
+        }
+        .onChange(of: router?.pendingAppointmentStatusFilter) { _, _ in
+            consumeRouterIntents()
+        }
+        .onChange(of: router?.goToTodayTick ?? 0) { _, _ in
+            viewModel.goToToday()
+        }
+        .onChange(of: router?.refreshTick ?? 0) { _, _ in
+            Task { await viewModel.loadAppointments(salonId: salonManager.selectedSalonId) }
+        }
         .task(id: "\(salonManager.selectedSalonId?.uuidString ?? "")-\(viewModel.viewMode.rawValue)-\(viewModel.viewMode == .week ? viewModel.currentWeekRangeStrings.start : viewModel.selectedDateString)") {
             await viewModel.loadAppointments(salonId: salonManager.selectedSalonId)
+            commandPaletteState?.updateAppointments(viewModel.appointments)
         }
         .refreshable {
             Haptics.play(.light)
             await viewModel.loadAppointments(salonId: salonManager.selectedSalonId)
+            commandPaletteState?.updateAppointments(viewModel.appointments)
             Haptics.play(.success)
         }
     }
@@ -110,7 +175,6 @@ struct AppointmentListView: View {
         VStack(spacing: 0) {
             // Calendar Section
             VStack(spacing: 0) {
-                // Header / Toggle
                 HStack {
                     if !isCalendarExpanded {
                         HStack(spacing: 8) {
@@ -119,7 +183,7 @@ struct AppointmentListView: View {
                             } label: {
                                 Image(systemName: "chevron.left")
                                     .font(.title3)
-                                    .foregroundStyle(.blue)
+                                    .foregroundStyle(Color.accentColor)
                                     .frame(minWidth: 44, minHeight: 44)
                                     .contentShape(Rectangle())
                             }
@@ -134,7 +198,7 @@ struct AppointmentListView: View {
                             } label: {
                                 Image(systemName: "chevron.right")
                                     .font(.title3)
-                                    .foregroundStyle(.blue)
+                                    .foregroundStyle(Color.accentColor)
                                     .frame(minWidth: 44, minHeight: 44)
                                     .contentShape(Rectangle())
                             }
@@ -187,22 +251,26 @@ struct AppointmentListView: View {
             // Appointments list
             if viewModel.isLoading && viewModel.appointments.isEmpty {
                 AppointmentListSkeletonView()
-            } else if viewModel.appointments.isEmpty {
+            } else if viewModel.displayedDayAppointments.isEmpty {
                 Spacer()
                 ContentUnavailableView(
                     "Nessun appuntamento",
                     systemImage: "calendar.badge.exclamationmark",
-                    description: Text("Non ci sono appuntamenti per questa data e sede selezionata")
+                    description: Text(emptyDayDescription)
                 )
                 Spacer()
             } else {
                 List {
-                    ForEach(viewModel.appointments) { appointment in
-                        NavigationLink(destination: AppointmentDetailView(appointmentId: appointment.id ?? UUID(), initialAppointment: appointment, viewModel: viewModel)) {
+                    ForEach(viewModel.displayedDayAppointments) { appointment in
+                        NavigationLink(destination: AppointmentDetailView(
+                            appointmentId: appointment.id ?? UUID(),
+                            initialAppointment: appointment,
+                            viewModel: viewModel
+                        )) {
                             AppointmentRowView(appointment: appointment)
                         }
                         .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
                             if appointment.status == .pending {
                                 Button {
                                     Task {
@@ -217,16 +285,12 @@ struct AppointmentListView: View {
                                 .tint(.green)
                             } else if appointment.status == .scheduled {
                                 Button {
-                                    Task {
-                                        if let id = appointment.id {
-                                            let ok = await viewModel.completeAppointment(id: id)
-                                            if ok { Haptics.play(.success) }
-                                        }
-                                    }
+                                    Haptics.play(.light)
+                                    checkoutAppointment = appointment
                                 } label: {
-                                    Label("Completa", systemImage: "checkmark.seal")
+                                    Label("Incassa", systemImage: "checkmark.seal.fill")
                                 }
-                                .tint(.blue)
+                                .tint(Color.ctaGreen)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -252,6 +316,54 @@ struct AppointmentListView: View {
                                 .tint(.orange)
                             }
                         }
+                        .contextMenu {
+                            Button {
+                                pushedAppointment = appointment
+                            } label: {
+                                Label("Visualizza Dettagli", systemImage: "info.circle")
+                            }
+                            
+                            if appointment.status == .pending {
+                                Button {
+                                    Task {
+                                        if let id = appointment.id {
+                                            let ok = await viewModel.confirmAppointment(id: id)
+                                            if ok { Haptics.play(.success) }
+                                        }
+                                    }
+                                } label: {
+                                    Label("Approva Prenotazione", systemImage: "checkmark.circle")
+                                }
+                            } else if appointment.status == .scheduled {
+                                Button {
+                                    checkoutAppointment = appointment
+                                } label: {
+                                    Label("Completa e Incassa", systemImage: "checkmark.seal.fill")
+                                }
+                            }
+                            
+                            if appointment.status != .cancelled {
+                                Button {
+                                    Task {
+                                        if let id = appointment.id {
+                                            let ok = await viewModel.cancelAppointment(id: id)
+                                            if ok { Haptics.play(.warning) }
+                                        }
+                                    }
+                                } label: {
+                                    Label("Annulla Appuntamento", systemImage: "xmark.circle")
+                                }
+                            }
+                            
+                            Divider()
+                            
+                            Button(role: .destructive) {
+                                appointmentToDelete = appointment
+                                showingDeleteAlert = true
+                            } label: {
+                                Label("Elimina", systemImage: "trash")
+                            }
+                        }
                     }
                 }
                 .listStyle(.plain)
@@ -268,19 +380,30 @@ struct AppointmentListView: View {
         }
     }
     
-    private func configureCommandPalette() {
-        commandPaletteState?.setSalonManager(salonManager)
-        commandPaletteState?.updateAppointments(viewModel.appointments)
-        
-        commandPaletteState?.onNewAppointment = {
-            newAppointmentSlot = AppointmentSlotContext(date: viewModel.selectedDate, time: nil)
+    private func consumeRouterIntents() {
+        guard let router else { return }
+        if let pendingDate = router.pendingAppointmentDate {
+            viewModel.selectedDate = pendingDate
+            router.pendingAppointmentDate = nil
         }
-        
-        commandPaletteState?.onNavigateAppointments = { _, date in
-            if let date = date, let parsed = DateFormatter.iso8601DateOnly.date(from: date) {
-                viewModel.selectedDate = parsed
-            }
+        if let pendingFilter = router.pendingAppointmentStatusFilter {
+            viewModel.statusFilter = pendingFilter
+            viewModel.viewMode = .day
+            router.pendingAppointmentStatusFilter = nil
         }
+    }
+}
+
+// MARK: - Appointment Hashable conformance for navigationDestination(item:)
+extension Appointment: Hashable {
+    static func == (lhs: Appointment, rhs: Appointment) -> Bool {
+        lhs.id == rhs.id && lhs.date == rhs.date && lhs.startTime == rhs.startTime && lhs.status == rhs.status
+    }
+    
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(date)
+        hasher.combine(startTime)
     }
 }
 
@@ -288,18 +411,11 @@ struct AppointmentRowView: View {
     let appointment: Appointment
     
     var statusColor: Color {
-        switch appointment.status {
-        case .scheduled: return .blue
-        case .pending: return .orange
-        case .completed: return .green
-        case .rescheduled: return .purple
-        case .cancelled: return .red
-        case .expired: return .gray
-        case .none: return .gray
-        }
+        appointment.status?.semanticColor ?? .gray
     }
 
-    private var accentColor: Color {
+    /// Staff color ONLY on the left stripe; status strictly uses `statusColor`.
+    private var staffStripeColor: Color {
         if let hex = appointment.staffMember?.color, !hex.isEmpty {
             return Color(hex: hex)
         }
@@ -329,7 +445,7 @@ struct AppointmentRowView: View {
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             Capsule()
-                .fill(accentColor)
+                .fill(staffStripeColor)
                 .frame(width: 3, height: 34)
 
             // Compact time column
@@ -347,7 +463,7 @@ struct AppointmentRowView: View {
                         .lineLimit(1)
                 }
             }
-            .frame(width: 46, alignment: .leading)
+            .frame(minWidth: 46, alignment: .leading)
 
             // Client + Services + optional compact notes/products
             VStack(alignment: .leading, spacing: 2) {
@@ -359,11 +475,11 @@ struct AppointmentRowView: View {
                     
                     if let tag = appointment.client?.customerTag, !tag.isEmpty {
                         Text(tag)
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.caption2.bold())
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Color.purple.opacity(0.12))
-                            .foregroundStyle(.purple)
+                            .background(Color.accentColor.opacity(0.12))
+                            .foregroundStyle(Color.accentColor)
                             .clipShape(Capsule())
                             .fixedSize()
                     }
@@ -371,7 +487,8 @@ struct AppointmentRowView: View {
                     if let allergies = appointment.client?.allergies, !allergies.isEmpty {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.caption2)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color.allergyAlert)
+                            .accessibilityLabel("Allergie segnalate")
                     }
                 }
                 
@@ -387,7 +504,7 @@ struct AppointmentRowView: View {
                         if let products = appointment.products, !products.isEmpty {
                             HStack(spacing: 2) {
                                 Image(systemName: "bag.fill")
-                                    .font(.system(size: 9))
+                                    .font(.caption2)
                                 Text("\(products.count) prod.")
                                     .font(.caption2.weight(.medium))
                             }

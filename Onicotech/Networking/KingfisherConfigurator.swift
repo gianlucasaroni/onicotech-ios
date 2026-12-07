@@ -3,11 +3,13 @@ import Kingfisher
 
 struct KingfisherConfigurator {
     static func configure() {
-        let tokenKey = StorageKeys.authToken
+        let allowedHost = URL(string: APIClient.baseServerURL)?.host?.lowercased()
         let modifier = AnyModifier { request in
             var r = request
-            // Retrieve token from UserDefaults (or Keychain)
-            if let token = UserDefaults.standard.string(forKey: tokenKey) {
+            if let allowedHost,
+               let requestHost = r.url?.host?.lowercased(),
+               requestHost == allowedHost,
+               let token = TokenStorage.accessToken {
                 r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             }
             return r

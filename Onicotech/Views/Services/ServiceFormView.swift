@@ -17,12 +17,13 @@ struct ServiceFormView: View {
     private var isEditing: Bool { service != nil }
     
     private var isValid: Bool {
-        !name.isEmpty &&
-        (Double(priceText) ?? 0) > 0 &&
-        (Int(durationText) ?? 0) > 0
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        (CurrencyFormatting.cents(from: priceText) ?? 0) > 0 &&
+        (Int(durationText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) > 0
     }
     
     var body: some View {
+        @Bindable var viewModel = viewModel
         NavigationStack {
             Form {
                 Section("Dettagli") {
@@ -75,27 +76,35 @@ struct ServiceFormView: View {
                 if let service {
                     name = service.name
                     description = service.description ?? ""
-                    let priceDecimal = Double(service.price) / 100.0
-                    priceText = String(format: "%.2f", priceDecimal)
+                    priceText = CurrencyFormatting.editableInput(fromCents: service.price)
                     durationText = "\(service.duration)"
                     showInOnlineBooking = service.showInOnlineBooking ?? true
                     active = service.active
                 }
+            }
+            .alert("Errore", isPresented: $viewModel.showError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(viewModel.errorMessage ?? "Impossibile salvare il servizio.")
             }
             .interactiveDismissDisabled(isSaving)
         }
     }
     
     private func save() async {
+        guard let priceCents = CurrencyFormatting.cents(from: priceText),
+              priceCents > 0,
+              let duration = Int(durationText.trimmingCharacters(in: .whitespacesAndNewlines)),
+              duration > 0 else { return }
+        
         isSaving = true
-        let priceValue = (Double(priceText) ?? 0) * 100
         
         var newService = Service(
             id: service?.id, // Preserve ID for update
-            name: name.trimmingCharacters(in: .whitespaces),
-            description: description.isEmpty ? nil : description,
-            price: Int(priceValue),
-            duration: Int(durationText) ?? 0,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            description: description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : description.trimmingCharacters(in: .whitespacesAndNewlines),
+            price: priceCents,
+            duration: duration,
             active: active,
             showInOnlineBooking: showInOnlineBooking
         )

@@ -2,18 +2,35 @@ import Foundation
 import WatchConnectivity
 import Combine
 
+/// Sendable snapshot of WCSession payload primitives extracted before hopping to `@MainActor`.
+private struct WatchSyncPayload: Sendable {
+    let authToken: String?
+    let salonId: String?
+    let salonName: String?
+    let serverUrl: String?
+    
+    nonisolated init(from dictionary: [String: Any]) {
+        self.authToken = dictionary["authToken"] as? String
+        self.salonId = dictionary["salonId"] as? String
+        self.salonName = dictionary["salonName"] as? String
+        self.serverUrl = dictionary["serverUrl"] as? String
+    }
+}
+
 /// Manages WCSession on the Apple Watch to receive authentication credentials and active salon from the iPhone.
 @MainActor
 final class WatchSessionManager: NSObject, ObservableObject {
     static let shared = WatchSessionManager()
     
+    static let defaultServerURL = "https://dokploy-1.tail74c1a.ts.net/onicotech-api/api/v1"
+    
     @Published var authToken: String?
     @Published var salonId: String?
     @Published var salonName: String?
-    @Published var serverUrl: String = "http://192.168.1.14:8282/api/v1"
+    @Published var serverUrl: String = WatchSessionManager.defaultServerURL
     @Published var isReachable: Bool = false
     
-    private let userDefaultsTokenKey = "watchAuthToken"
+    private let tokenKey = "watchAuthToken"
     private let userDefaultsSalonIdKey = "watchSalonId"
     private let userDefaultsSalonNameKey = "watchSalonName"
     private let userDefaultsServerUrlKey = "watchServerUrl"
@@ -25,12 +42,16 @@ final class WatchSessionManager: NSObject, ObservableObject {
     
     override init() {
         super.init()
-        // Restore locally cached state
-        self.authToken = UserDefaults.standard.string(forKey: userDefaultsTokenKey)
+        // Restore token from Keychain (with one-time migration from UserDefaults)
+        self.authToken = WatchKeychainHelper.shared.readMigratedToken(key: tokenKey)
         self.salonId = UserDefaults.standard.string(forKey: userDefaultsSalonIdKey)
         self.salonName = UserDefaults.standard.string(forKey: userDefaultsSalonNameKey) ?? "Salone"
-        if let savedServer = UserDefaults.standard.string(forKey: userDefaultsServerUrlKey) {
+        
+        if let savedServer = UserDefaults.standard.string(forKey: userDefaultsServerUrlKey),
+           Self.isValidSecureServerURL(savedServer) {
             self.serverUrl = savedServer
+        } else {
+            UserDefaults.standard.removeObject(forKey: userDefaultsServerUrlKey)
         }
         
         if WCSession.isSupported() {
@@ -47,28 +68,38 @@ final class WatchSessionManager: NSObject, ObservableObject {
         guard session.activationState == .activated, session.isReachable else { return }
         
         session.sendMessage(["request": "syncState"]) { [weak self] reply in
+            let payload = WatchSyncPayload(from: reply)
             Task { @MainActor in
-                self?.handlePayload(reply)
+                self?.handlePayload(payload)
             }
         } errorHandler: { error in
             print("[WatchSession] requestPhoneSync error: \(error.localizedDescription)")
         }
     }
     
-    private func handlePayload(_ payload: [String: Any]) {
-        if let token = payload["authToken"] as? String {
-            self.authToken = token
-            UserDefaults.standard.set(token, forKey: userDefaultsTokenKey)
+    private static func isValidSecureServerURL(_ rawURL: String) -> Bool {
+        guard let url = URL(string: rawURL),
+              url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty else {
+            return false
         }
-        if let salonId = payload["salonId"] as? String {
+        return true
+    }
+    
+    private func handlePayload(_ payload: WatchSyncPayload) {
+        if let token = payload.authToken {
+            self.authToken = token.isEmpty ? nil : token
+            WatchKeychainHelper.shared.saveOrClearToken(key: tokenKey, value: token)
+        }
+        if let salonId = payload.salonId {
             self.salonId = salonId
             UserDefaults.standard.set(salonId, forKey: userDefaultsSalonIdKey)
         }
-        if let salonName = payload["salonName"] as? String {
+        if let salonName = payload.salonName {
             self.salonName = salonName
             UserDefaults.standard.set(salonName, forKey: userDefaultsSalonNameKey)
         }
-        if let serverUrl = payload["serverUrl"] as? String {
+        if let serverUrl = payload.serverUrl, Self.isValidSecureServerURL(serverUrl) {
             self.serverUrl = serverUrl
             UserDefaults.standard.set(serverUrl, forKey: userDefaultsServerUrlKey)
         }
@@ -78,29 +109,34 @@ final class WatchSessionManager: NSObject, ObservableObject {
 // MARK: - WCSessionDelegate
 extension WatchSessionManager: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+        let reachable = session.isReachable
+        let isActivated = (activationState == .activated)
         Task { @MainActor in
-            self.isReachable = session.isReachable
-            if activationState == .activated {
+            self.isReachable = reachable
+            if isActivated {
                 self.requestPhoneSync()
             }
         }
     }
     
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
+        let reachable = session.isReachable
         Task { @MainActor in
-            self.isReachable = session.isReachable
+            self.isReachable = reachable
         }
     }
     
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String : Any]) {
+        let payload = WatchSyncPayload(from: applicationContext)
         Task { @MainActor in
-            self.handlePayload(applicationContext)
+            self.handlePayload(payload)
         }
     }
     
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any]) {
+        let payload = WatchSyncPayload(from: message)
         Task { @MainActor in
-            self.handlePayload(message)
+            self.handlePayload(payload)
         }
     }
 }

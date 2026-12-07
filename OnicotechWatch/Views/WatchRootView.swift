@@ -17,8 +17,9 @@ struct WatchRootView: View {
                             // Salon & Progress Header
                             HStack {
                                 Image(systemName: "building.2.fill")
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(.pink)
+                                    .font(.caption2)
+                                    .foregroundStyle(Color.accentColor)
+                                    .accessibilityHidden(true)
                                 
                                 Text(sessionManager.salonName ?? "Salone")
                                     .font(.caption2.bold())
@@ -34,7 +35,33 @@ struct WatchRootView: View {
                             }
                             .padding(.horizontal, 4)
                             
-                            // Active Treatment Card (if ongoing)
+                            // Error banner with retry
+                            if let errorMessage = appointmentsVM.errorMessage {
+                                VStack(spacing: 6) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(.orange)
+                                        Text(errorMessage)
+                                            .font(.caption2)
+                                            .foregroundStyle(.primary)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                    Button("Riprova") {
+                                        Task {
+                                            await appointmentsVM.loadAppointments()
+                                        }
+                                    }
+                                    .font(.caption2.bold())
+                                    .tint(Color.accentColor)
+                                }
+                                .padding(8)
+                                .frame(maxWidth: .infinity)
+                                .background(Color.orange.opacity(0.15))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            
+                            // Active Treatment Card (tappable to detail + confirmation before complete)
                             if let active = appointmentsVM.activeAppointment {
                                 ActiveAppointmentCard(
                                     appointment: active,
@@ -43,13 +70,37 @@ struct WatchRootView: View {
                                     },
                                     onOpenTimer: {
                                         selectedTab = 1
+                                    },
+                                    detailDestination: {
+                                        WatchAppointmentDetailView(
+                                            appointmentId: active.id,
+                                            initialAppointment: active,
+                                            onComplete: {
+                                                appointmentsVM.markCompleted(id: active.id)
+                                            },
+                                            onOpenTimer: {
+                                                selectedTab = 1
+                                            }
+                                        )
                                     }
                                 )
                             }
                             
-                            // Next Client Card (if exists)
+                            // Next Client Card (wrapped in NavigationLink to detail)
                             if let next = appointmentsVM.nextAppointment {
-                                NextAppointmentCard(appointment: next)
+                                NavigationLink(destination: WatchAppointmentDetailView(
+                                    appointmentId: next.id,
+                                    initialAppointment: next,
+                                    onComplete: {
+                                        appointmentsVM.markCompleted(id: next.id)
+                                    },
+                                    onOpenTimer: {
+                                        selectedTab = 1
+                                    }
+                                )) {
+                                    NextAppointmentCard(appointment: next)
+                                }
+                                .buttonStyle(.plain)
                             }
                             
                             // Full Agenda List
@@ -66,13 +117,14 @@ struct WatchRootView: View {
                             } else {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text("AGENDA OGGI")
-                                        .font(.system(size: 9, weight: .bold))
+                                        .font(.caption2.bold())
                                         .foregroundStyle(.secondary)
                                         .padding(.leading, 4)
                                     
                                     ForEach(appointmentsVM.appointments) { apt in
                                         NavigationLink(destination: WatchAppointmentDetailView(
-                                            appointment: apt,
+                                            appointmentId: apt.id,
+                                            initialAppointment: apt,
                                             onComplete: {
                                                 appointmentsVM.markCompleted(id: apt.id)
                                             },
@@ -98,12 +150,13 @@ struct WatchRootView: View {
                             }) {
                                 if appointmentsVM.isLoading {
                                     ProgressView()
-                                        .tint(.pink)
+                                        .tint(Color.accentColor)
                                 } else {
                                     Image(systemName: "arrow.clockwise")
                                         .font(.caption2)
                                 }
                             }
+                            .accessibilityLabel("Aggiorna")
                         }
                     }
                 }
@@ -138,7 +191,7 @@ private struct AppointmentRow: View {
                     .lineLimit(1)
                 
                 Text(appointment.serviceName)
-                    .font(.system(size: 9))
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -147,12 +200,13 @@ private struct AppointmentRow: View {
             
             if appointment.hasAllergies {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 8))
-                    .foregroundStyle(.yellow)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("Allergie segnalate")
             }
             
             Text(appointment.startTime)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.caption2.weight(.semibold))
                 .monospacedDigit()
         }
         .padding(.vertical, 2)
@@ -167,7 +221,7 @@ private struct UnauthenticatedWatchView: View {
         VStack(spacing: 8) {
             Image(systemName: "applewatch.and.arrow.forward")
                 .font(.title2)
-                .foregroundStyle(.pink)
+                .foregroundStyle(Color.accentColor)
             
             Text("Onicotech")
                 .font(.headline)
@@ -182,7 +236,7 @@ private struct UnauthenticatedWatchView: View {
                 sessionManager.requestPhoneSync()
             }
             .font(.caption.bold())
-            .tint(.pink)
+            .tint(Color.accentColor)
         }
         .padding()
     }

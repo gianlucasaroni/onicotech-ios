@@ -8,6 +8,8 @@ struct CalendarSyncSettingsView: View {
     @State private var showingCopiedAlert = false
     @State private var resettingCalendarToken = false
     @State private var showingResetConfirmation = false
+    @State private var errorMessage: String? = nil
+    @State private var showError = false
     
     private var currentSelectedMember: SalonMember? {
         if let id = selectedStaffId {
@@ -50,7 +52,7 @@ struct CalendarSyncSettingsView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Sincronizzazione Automatica")
                                 .font(.headline)
-                            Text("Gli appuntamenti della collaboratrice si sincronizzano automaticamente con le applicazioni di calendario esterne tramite feed RFC 5545.")
+                            Text("Gli appuntamenti della collaboratrice si sincronizzano automaticamente con le applicazioni di calendario esterne tramite feed calendario standard (.ics).")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -132,6 +134,11 @@ struct CalendarSyncSettingsView: View {
         } message: {
             Text("Il vecchio link del feed smetterà immediatamente di funzionare. Dovrai collegare nuovamente Apple Calendar o Google Calendar.")
         }
+        .alert("Errore", isPresented: $showError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(errorMessage ?? "Impossibile completare l'operazione.")
+        }
         .task {
             await loadStaff()
         }
@@ -139,32 +146,19 @@ struct CalendarSyncSettingsView: View {
     
     private func subscribeAppleCalendar(member: SalonMember) {
         if let url = member.calendarWebcalURL(baseURL: APIClient.baseServerURL) {
-            #if os(iOS)
-            UIApplication.shared.open(url)
-            #elseif os(macOS)
-            NSWorkspace.shared.open(url)
-            #endif
+            ClipboardHelper.openURL(url)
         }
     }
     
     private func openGoogleCalendar(member: SalonMember) {
         if let url = member.googleCalendarSubscribeURL(baseURL: APIClient.baseServerURL) {
-            #if os(iOS)
-            UIApplication.shared.open(url)
-            #elseif os(macOS)
-            NSWorkspace.shared.open(url)
-            #endif
+            ClipboardHelper.openURL(url)
         }
     }
     
     private func copyFeedLink(member: SalonMember) {
         if let url = member.calendarFeedURL(baseURL: APIClient.baseServerURL)?.absoluteString {
-            #if os(iOS)
-            UIPasteboard.general.string = url
-            #elseif os(macOS)
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url, forType: .string)
-            #endif
+            ClipboardHelper.copy(url)
             showingCopiedAlert = true
         }
     }
@@ -178,7 +172,8 @@ struct CalendarSyncSettingsView: View {
                 staffMembers[idx] = updated
             }
         } catch {
-            print("Failed to reset token: \(error)")
+            errorMessage = error.localizedDescription
+            showError = true
         }
         resettingCalendarToken = false
     }
@@ -192,7 +187,8 @@ struct CalendarSyncSettingsView: View {
                 selectedStaffId = staffMembers.first?.id
             }
         } catch {
-            print("Failed to load staff: \(error)")
+            errorMessage = error.localizedDescription
+            showError = true
         }
         loadingStaff = false
     }

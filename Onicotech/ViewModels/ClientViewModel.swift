@@ -72,12 +72,15 @@ class ClientViewModel {
     }
     
     func deleteClient(at offsets: IndexSet) async {
-        for index in offsets {
-            let client = clients[index]
-            guard let id = client.id else { continue }
+        let idsToDelete = offsets.compactMap { index -> UUID? in
+            guard clients.indices.contains(index) else { return nil }
+            return clients[index].id
+        }
+        
+        for id in idsToDelete {
             do {
                 try await api.deleteClient(id: id)
-                clients.remove(at: index)
+                clients.removeAll { $0.id == id }
             } catch {
                 errorMessage = error.localizedDescription
                 showError = true

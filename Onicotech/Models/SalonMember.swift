@@ -3,7 +3,10 @@ import Foundation
 public struct SalonMember: Codable, Identifiable, Hashable {
     public var id: UUID
     public var salonId: UUID
+    public var salonName: String?
+    var salon: Salon?
     public var userId: UUID?
+    public var userEmail: String?
     public var role: String // "owner" or "staff"
     public var isPractitioner: Bool
     public var displayName: String
@@ -21,7 +24,9 @@ public struct SalonMember: Codable, Identifiable, Hashable {
     public init(
         id: UUID,
         salonId: UUID,
+        salonName: String? = nil,
         userId: UUID? = nil,
+        userEmail: String? = nil,
         role: String = "owner",
         isPractitioner: Bool = true,
         displayName: String,
@@ -38,7 +43,10 @@ public struct SalonMember: Codable, Identifiable, Hashable {
     ) {
         self.id = id
         self.salonId = salonId
+        self.salonName = salonName
+        self.salon = nil
         self.userId = userId
+        self.userEmail = userEmail
         self.role = role
         self.isPractitioner = isPractitioner
         self.displayName = displayName
@@ -58,7 +66,10 @@ public struct SalonMember: Codable, Identifiable, Hashable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(UUID.self, forKey: .id)
         self.salonId = try container.decodeIfPresent(UUID.self, forKey: .salonId) ?? UUID()
+        self.salonName = try container.decodeIfPresent(String.self, forKey: .salonName)
+        self.salon = try? container.decodeIfPresent(Salon.self, forKey: .salon)
         self.userId = try container.decodeIfPresent(UUID.self, forKey: .userId)
+        self.userEmail = try container.decodeIfPresent(String.self, forKey: .userEmail)
         self.role = try container.decodeIfPresent(String.self, forKey: .role) ?? "staff"
         self.isPractitioner = try container.decodeIfPresent(Bool.self, forKey: .isPractitioner) ?? true
         self.displayName = try container.decodeIfPresent(String.self, forKey: .displayName) ?? ""

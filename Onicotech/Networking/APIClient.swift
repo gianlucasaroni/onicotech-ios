@@ -45,9 +45,17 @@ struct User: Codable {
     let email: String
     var role: String?
     
-    var isOwner: Bool {
-        role != "staff"
+    var isSuperadmin: Bool {
+        role == "superadmin"
     }
+}
+
+struct SwitchSalonResponse: Codable {
+    let token: String
+    let activeSalonId: UUID
+    let role: String
+    let salon: Salon?
+    let membership: SalonMember?
 }
 
 // MARK: - Notifications
@@ -60,16 +68,33 @@ extension Notification.Name {
 final class APIClient {
     static let shared = APIClient()
     
-    // MARK: - Change this to your backend URL
-    static let baseServerURL = "https://onicotech.gslab.cc/onicotech-api/api/v1"
+    // MARK: - Backend URL
+    nonisolated static let baseServerURL = "https://onicotech.gslab.cc/onicotech-api/api/v1"
     
-    static var baseWebURL = "https://onicotech.gslab.cc"
+    nonisolated static let baseWebURL = "https://onicotech.gslab.cc"
     
-    private var isRefreshing = false
+    private static let authExcludedPaths: Set<String> = [
+        "/auth/login",
+        "/auth/register",
+        "/auth/forgot-password",
+        "/auth/reset-password",
+        "/auth/refresh"
+    ]
     
     private let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let dateStr = try container.decode(String.self)
+            
+            if let date = DateFormatting.parseFlexibleAPIDate(dateStr) {
+                return date
+            }
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Formato data non supportato: \(dateStr)"
+            )
+        }
         return decoder
     }()
     
@@ -78,6 +103,34 @@ final class APIClient {
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }()
+    
+    private func isAuthExcludedPath(_ path: String) -> Bool {
+        let cleanPath = path.split(separator: "?").first.map(String.init) ?? path
+        return Self.authExcludedPaths.contains(cleanPath)
+    }
+    
+    /// Applies Authorization and X-Salon-Id headers (including `X-Salon-Id: all` for All Salons mode).
+    /// Returns the access token attached to the request, if any.
+    @discardableResult
+    private func applyCommonHeaders(
+        to request: inout URLRequest,
+        includeContentTypeJSON: Bool = true
+    ) -> String? {
+        if includeContentTypeJSON {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        
+        let token = TokenStorage.accessToken
+        if let token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        
+        if let salonId = UserDefaults.standard.string(forKey: "selectedSalonId"), !salonId.isEmpty {
+            request.setValue(salonId, forHTTPHeaderField: "X-Salon-Id")
+        }
+        
+        return token
+    }
     
     // MARK: - Auth
     func login(email: String, password: String) async throws -> AuthResponse {
@@ -104,14 +157,79 @@ final class APIClient {
     func forgotPassword(email: String) async throws -> String {
         let body = ["email": email]
         let response: APIResponse<[String: String]> = try await request(path: "/auth/forgot-password", method: "POST", body: body)
-        return response.message ?? "Se l'indirizzo email inserito è registrato, riceverai a breve un link per reimpostare la tua password."
+        return response.data?["message"]
+            ?? response.message
+            ?? "Se l'indirizzo email inserito è registrato, riceverai a breve un link per reimpostare la tua password."
+    }
+    
+    func getUserSalons() async throws -> [SalonMember] {
+        let response: APIResponse<[SalonMember]> = try await request(path: "/user/salons")
+        return response.data ?? []
+    }
+    
+    func switchSalon(salonId: UUID) async throws -> SwitchSalonResponse {
+        let body = ["salonId": salonId.uuidString]
+        let response: APIResponse<SwitchSalonResponse> = try await request(
+            path: "/auth/switch-salon",
+            method: "POST",
+            body: body
+        )
+        guard let data = response.data else { throw APIError.invalidResponse }
+        return data
     }
     
     // MARK: - Token Refresh
     
     private var refreshTask: Task<Void, Error>?
     
-    func refreshAccessToken() async throws {
+    /// Exchanges a specific refresh token for a fresh token pair (used by biometric unlock).
+    func refreshSession(using refreshToken: String) async throws -> RefreshResponse {
+        guard let url = URL(string: "\(APIClient.baseServerURL)/auth/refresh") else {
+            throw APIError.invalidURL
+        }
+        
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        
+        var body: [String: Any] = [
+            "refreshToken": refreshToken
+        ]
+        if let salonId = UserDefaults.standard.string(forKey: "selectedSalonId"),
+           !salonId.isEmpty, salonId != "all" {
+            body["activeSalonId"] = salonId
+            urlRequest.setValue(salonId, forHTTPHeaderField: "X-Salon-Id")
+        }
+        
+        urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
+        
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: urlRequest)
+        } catch {
+            throw APIError.networkError(error.localizedDescription)
+        }
+        
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        
+        guard (200...299).contains(httpResponse.statusCode) else {
+            throw APIError.sessionExpired
+        }
+        
+        return try decoder.decode(RefreshResponse.self, from: data)
+    }
+    
+    func refreshAccessToken(failedToken: String? = nil) async throws {
+        // Avoid stale-wave double refresh: if another request already rotated the token, reuse it.
+        if let failedToken,
+           let currentToken = TokenStorage.accessToken,
+           !currentToken.isEmpty,
+           currentToken != failedToken {
+            return
+        }
+        
         if let existing = refreshTask {
             try await existing.value
             return
@@ -120,7 +238,9 @@ final class APIClient {
         let task = Task { () throws in
             defer { self.refreshTask = nil }
             
-            guard let refreshToken = UserDefaults.standard.string(forKey: StorageKeys.refreshToken) else {
+            guard let refreshToken = TokenStorage.refreshToken, !refreshToken.isEmpty else {
+                TokenStorage.clearTokens()
+                NotificationCenter.default.post(name: .sessionExpired, object: nil)
                 throw APIError.sessionExpired
             }
             
@@ -135,27 +255,39 @@ final class APIClient {
             var body: [String: Any] = [
                 "refreshToken": refreshToken
             ]
-            if let salonId = UserDefaults.standard.string(forKey: "selectedSalonId"), salonId != "all" {
+            if let salonId = UserDefaults.standard.string(forKey: "selectedSalonId"),
+               !salonId.isEmpty, salonId != "all" {
                 body["activeSalonId"] = salonId
                 urlRequest.setValue(salonId, forHTTPHeaderField: "X-Salon-Id")
             }
             
             urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
             
-            let (data, response) = try await URLSession.shared.data(for: urlRequest)
+            let (data, response): (Data, URLResponse)
+            do {
+                (data, response) = try await URLSession.shared.data(for: urlRequest)
+            } catch {
+                // Network error during refresh must NOT log out the user
+                throw APIError.networkError(error.localizedDescription)
+            }
             
             guard let httpResponse = response as? HTTPURLResponse,
                   (200...299).contains(httpResponse.statusCode) else {
-                // Refresh failed — clear tokens and notify
-                UserDefaults.standard.removeObject(forKey: StorageKeys.authToken)
-                UserDefaults.standard.removeObject(forKey: StorageKeys.refreshToken)
+                // Refresh rejected — clear tokens and notify
+                TokenStorage.clearTokens()
                 NotificationCenter.default.post(name: .sessionExpired, object: nil)
                 throw APIError.sessionExpired
             }
             
             let refreshResponse = try decoder.decode(RefreshResponse.self, from: data)
-            UserDefaults.standard.set(refreshResponse.token, forKey: StorageKeys.authToken)
-            UserDefaults.standard.set(refreshResponse.refreshToken, forKey: StorageKeys.refreshToken)
+            TokenStorage.saveTokens(accessToken: refreshResponse.token, refreshToken: refreshResponse.refreshToken)
+            if UserDefaults.standard.bool(forKey: StorageKeys.isBiometricsEnabled) {
+                KeychainHelper.shared.saveBiometricProtectedString(
+                    key: StorageKeys.biometricSessionToken,
+                    value: refreshResponse.refreshToken
+                )
+            }
+            WatchConnectivityManager.shared.syncState(token: refreshResponse.token)
         }
         
         self.refreshTask = task
@@ -185,7 +317,7 @@ final class APIClient {
             throw APIError.invalidURL
         }
         
-        if let queryItems {
+        if let queryItems, !queryItems.isEmpty {
             urlComponents.queryItems = queryItems
         }
         
@@ -195,17 +327,7 @@ final class APIClient {
         
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = method
-        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        
-        // Add Auth Token
-        if let token = UserDefaults.standard.string(forKey: StorageKeys.authToken) {
-            urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        
-        // Add Salon ID context
-        if let salonId = UserDefaults.standard.string(forKey: "selectedSalonId"), salonId != "all" {
-            urlRequest.setValue(salonId, forHTTPHeaderField: "X-Salon-Id")
-        }
+        let sentToken = applyCommonHeaders(to: &urlRequest, includeContentTypeJSON: true)
         
         if let body {
             urlRequest.httpBody = try encoder.encode(body)
@@ -222,20 +344,20 @@ final class APIClient {
             throw APIError.invalidResponse
         }
         
-        // Handle 401: try to refresh token and retry once
-        if httpResponse.statusCode == 401 && !isRetry {
-            try await refreshAccessToken()
+        // Handle 401: try to refresh token and retry once (except for public/auth endpoints)
+        if httpResponse.statusCode == 401 && !isRetry && !isAuthExcludedPath(path) {
+            try await refreshAccessToken(failedToken: sentToken)
             return try await performRequest(path: path, method: method, body: body, queryItems: queryItems, isRetry: true)
         }
         
         if httpResponse.statusCode == 204 {
-            let emptyJSON = "{}".data(using: .utf8)!
-            return try decoder.decode(T.self, from: emptyJSON)
+            return try decoder.decode(T.self, from: Data("{}".utf8))
         }
         
         guard (200...299).contains(httpResponse.statusCode) else {
-            if let errorResponse = try? decoder.decode(APIResponse<String>.self, from: data) {
-                throw APIError.serverError(errorResponse.message ?? "Errore sconosciuto")
+            if let errorResponse = try? decoder.decode(APIResponse<String>.self, from: data),
+               let message = errorResponse.errorMessage {
+                throw APIError.serverError(message)
             }
             throw APIError.serverError("Errore del server (codice \(httpResponse.statusCode))")
         }
@@ -260,16 +382,7 @@ final class APIClient {
         
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = method
-        
-        // Add Auth Token
-        if let token = UserDefaults.standard.string(forKey: StorageKeys.authToken) {
-            urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        
-        // Add Salon ID context
-        if let salonId = UserDefaults.standard.string(forKey: "selectedSalonId"), salonId != "all" {
-            urlRequest.setValue(salonId, forHTTPHeaderField: "X-Salon-Id")
-        }
+        let sentToken = applyCommonHeaders(to: &urlRequest, includeContentTypeJSON: false)
         
         let (data, response): (Data, URLResponse)
         do {
@@ -283,17 +396,76 @@ final class APIClient {
         }
         
         // Handle 401: try to refresh token and retry once
-        if httpResponse.statusCode == 401 && !isRetry {
-            try await refreshAccessToken()
+        if httpResponse.statusCode == 401 && !isRetry && !isAuthExcludedPath(path) {
+            try await refreshAccessToken(failedToken: sentToken)
             try await requestNoContent(path: path, method: method, isRetry: true)
             return
         }
         
         guard (200...299).contains(httpResponse.statusCode) else {
-            if let errorResponse = try? decoder.decode(APIResponse<String>.self, from: data) {
-                throw APIError.serverError(errorResponse.message ?? "Errore sconosciuto")
+            if let errorResponse = try? decoder.decode(APIResponse<String>.self, from: data),
+               let message = errorResponse.errorMessage {
+                throw APIError.serverError(message)
             }
             throw APIError.serverError("Errore del server (codice \(httpResponse.statusCode))")
+        }
+    }
+    
+    // MARK: - Multipart Upload Helper (with X-Salon-Id & 401 Refresh/Retry)
+    
+    private func performMultipartUpload<T: Codable>(
+        path: String,
+        multipartData: Data,
+        boundary: String,
+        isRetry: Bool = false
+    ) async throws -> T {
+        guard let url = URL(string: "\(APIClient.baseServerURL)\(path)") else {
+            throw APIError.invalidURL
+        }
+        
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let sentToken = applyCommonHeaders(to: &urlRequest, includeContentTypeJSON: false)
+        urlRequest.httpBody = multipartData
+        
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: urlRequest)
+        } catch {
+            throw APIError.networkError(error.localizedDescription)
+        }
+        
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        
+        if httpResponse.statusCode == 401 && !isRetry {
+            try await refreshAccessToken(failedToken: sentToken)
+            return try await performMultipartUpload(
+                path: path,
+                multipartData: multipartData,
+                boundary: boundary,
+                isRetry: true
+            )
+        }
+        
+        guard (200...299).contains(httpResponse.statusCode) else {
+            if let errorResponse = try? decoder.decode(APIResponse<String>.self, from: data),
+               let message = errorResponse.errorMessage {
+                throw APIError.serverError(message)
+            }
+            throw APIError.serverError("Upload fallito (codice \(httpResponse.statusCode))")
+        }
+        
+        do {
+            let apiResponse = try decoder.decode(APIResponse<T>.self, from: data)
+            guard let value = apiResponse.data else { throw APIError.invalidResponse }
+            return value
+        } catch let apiError as APIError {
+            throw apiError
+        } catch {
+            throw APIError.decodingError(error.localizedDescription)
         }
     }
     
@@ -508,6 +680,16 @@ final class APIClient {
         try await requestNoContent(path: "/appointments/\(id)", method: "DELETE")
     }
     
+    func checkoutAppointment(id: UUID, _ request: CheckoutAppointmentRequest) async throws -> Appointment {
+        let response: APIResponse<Appointment> = try await self.request(
+            path: "/appointments/\(id)/checkout",
+            method: "POST",
+            body: request
+        )
+        guard let updated = response.data else { throw APIError.invalidResponse }
+        return updated
+    }
+    
     // MARK: - Dashboard
     
     func getDashboard(salonId: UUID? = nil) async throws -> DashboardData {
@@ -548,53 +730,32 @@ final class APIClient {
     // MARK: - Photos
     
     func uploadPhoto(appointmentId: UUID, image: Data, type: String) async throws -> Photo {
-        let url = URL(string: "\(APIClient.baseServerURL)/appointments/\(appointmentId)/photos")!
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        
         let boundary = "Boundary-\(UUID().uuidString)"
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        
-        // Add Auth Token
-        if let token = UserDefaults.standard.string(forKey: StorageKeys.authToken) {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        
         var body = Data()
         
         // appointmentId field
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"appointmentId\"\r\n\r\n".data(using: .utf8)!)
-        body.append("\(appointmentId.uuidString)\r\n".data(using: .utf8)!)
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"appointmentId\"\r\n\r\n".utf8))
+        body.append(Data("\(appointmentId.uuidString)\r\n".utf8))
         
         // type field
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"type\"\r\n\r\n".data(using: .utf8)!)
-        body.append("\(type)\r\n".data(using: .utf8)!)
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"type\"\r\n\r\n".utf8))
+        body.append(Data("\(type)\r\n".utf8))
         
         // image file
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"image\"; filename=\"photo.jpg\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: image/jpeg\r\n\r\n".data(using: .utf8)!)
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"image\"; filename=\"photo.jpg\"\r\n".utf8))
+        body.append(Data("Content-Type: image/jpeg\r\n\r\n".utf8))
         body.append(image)
-        body.append("\r\n".data(using: .utf8)!)
+        body.append(Data("\r\n".utf8))
+        body.append(Data("--\(boundary)--\r\n".utf8))
         
-        body.append("--\(boundary)--\r\n".data(using: .utf8)!)
-        
-        request.httpBody = body
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
-            if let errorResponse = try? decoder.decode(APIResponse<String>.self, from: data) {
-                throw APIError.serverError(errorResponse.message ?? "Errore sconosciuto")
-            }
-            throw APIError.serverError("Upload fallito")
-        }
-        
-        let apiResponse = try decoder.decode(APIResponse<Photo>.self, from: data)
-        guard let photo = apiResponse.data else { throw APIError.invalidResponse }
-        return photo
+        return try await performMultipartUpload(
+            path: "/appointments/\(appointmentId.uuidString)/photos",
+            multipartData: body,
+            boundary: boundary
+        )
     }
     
     func deletePhoto(id: UUID) async throws {
@@ -618,13 +779,20 @@ final class APIClient {
     // MARK: - Expenses
     
     func getExpenses(month: String? = nil, category: String? = nil, salonId: UUID? = nil) async throws -> [Expense] {
-        var path = "/expenses"
-        var queryItems: [String] = []
-        if let month { queryItems.append("month=\(month)") }
-        if let category { queryItems.append("category=\(category)") }
-        if let salonId { queryItems.append("salonId=\(salonId.uuidString)") }
-        if !queryItems.isEmpty { path += "?" + queryItems.joined(separator: "&") }
-        let response: APIResponse<[Expense]> = try await request(path: path)
+        var queryItems: [URLQueryItem] = []
+        if let month, !month.isEmpty {
+            queryItems.append(URLQueryItem(name: "month", value: month))
+        }
+        if let category, !category.isEmpty {
+            queryItems.append(URLQueryItem(name: "category", value: category))
+        }
+        if let salonId {
+            queryItems.append(URLQueryItem(name: "salonId", value: salonId.uuidString))
+        }
+        let response: APIResponse<[Expense]> = try await request(
+            path: "/expenses",
+            queryItems: queryItems.isEmpty ? nil : queryItems
+        )
         return response.data ?? []
     }
     
@@ -645,42 +813,22 @@ final class APIClient {
     }
     
     func uploadExpensePhoto(expenseId: UUID, image: Data) async throws -> ExpensePhoto {
-        let url = URL(string: "\(APIClient.baseServerURL)/expenses/\(expenseId)/photos")!
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        
         let boundary = "Boundary-\(UUID().uuidString)"
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        
-        if let token = UserDefaults.standard.string(forKey: StorageKeys.authToken) {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        
         var body = Data()
         
         // image file
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"image\"; filename=\"receipt.jpg\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: image/jpeg\r\n\r\n".data(using: .utf8)!)
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"image\"; filename=\"receipt.jpg\"\r\n".utf8))
+        body.append(Data("Content-Type: image/jpeg\r\n\r\n".utf8))
         body.append(image)
-        body.append("\r\n".data(using: .utf8)!)
+        body.append(Data("\r\n".utf8))
+        body.append(Data("--\(boundary)--\r\n".utf8))
         
-        body.append("--\(boundary)--\r\n".data(using: .utf8)!)
-        
-        request.httpBody = body
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
-            if let errorResponse = try? decoder.decode(APIResponse<String>.self, from: data) {
-                throw APIError.serverError(errorResponse.message ?? "Errore sconosciuto")
-            }
-            throw APIError.serverError("Upload fallito")
-        }
-        
-        let apiResponse = try decoder.decode(APIResponse<ExpensePhoto>.self, from: data)
-        guard let photo = apiResponse.data else { throw APIError.invalidResponse }
-        return photo
+        return try await performMultipartUpload(
+            path: "/expenses/\(expenseId.uuidString)/photos",
+            multipartData: body,
+            boundary: boundary
+        )
     }
     
     func deleteExpensePhoto(id: UUID) async throws {
@@ -689,16 +837,30 @@ final class APIClient {
     
     // MARK: - Products & Stock (P4)
     func getProducts(salonId: UUID? = nil, search: String? = nil, category: String? = nil, lowStock: Bool? = nil) async throws -> [Product] {
-        var queryItems: [String] = []
-        if let salonId { queryItems.append("salonId=\(salonId.uuidString)") }
-        if let search, !search.isEmpty { queryItems.append("search=\(search.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? search)") }
-        if let category, !category.isEmpty { queryItems.append("category=\(category.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? category)") }
-        if let lowStock, lowStock { queryItems.append("lowStock=true") }
+        var queryItems: [URLQueryItem] = []
+        if let salonId {
+            queryItems.append(URLQueryItem(name: "salonId", value: salonId.uuidString))
+        }
         
-        var path = "/products"
-        if !queryItems.isEmpty { path += "?" + queryItems.joined(separator: "&") }
+        if lowStock == true {
+            let response: APIResponse<[Product]> = try await request(
+                path: "/products/alerts",
+                queryItems: queryItems.isEmpty ? nil : queryItems
+            )
+            return response.data ?? []
+        }
         
-        let response: APIResponse<[Product]> = try await request(path: path)
+        if let search, !search.isEmpty {
+            queryItems.append(URLQueryItem(name: "search", value: search))
+        }
+        if let category, !category.isEmpty {
+            queryItems.append(URLQueryItem(name: "category", value: category))
+        }
+        
+        let response: APIResponse<[Product]> = try await request(
+            path: "/products",
+            queryItems: queryItems.isEmpty ? nil : queryItems
+        )
         return response.data ?? []
     }
     
@@ -724,25 +886,38 @@ final class APIClient {
         try await requestNoContent(path: "/products/\(id)", method: "DELETE")
     }
     
-    func adjustStock(productId: UUID, salonId: UUID, delta: Int? = nil, quantity: Int? = nil) async throws -> ProductStock {
+    func adjustStock(productId: UUID, salonId: UUID, delta: Int? = nil, quantity: Int? = nil) async throws -> Product {
         let req = AdjustStockRequest(salonId: salonId, delta: delta, quantity: quantity)
-        let response: APIResponse<ProductStock> = try await request(path: "/products/\(productId)/stock", method: "POST", body: req)
+        let response: APIResponse<Product> = try await request(path: "/products/\(productId)/stock", method: "PUT", body: req)
         guard let data = response.data else { throw APIError.invalidResponse }
         return data
     }
     
     // MARK: - Product Sales (P4)
-    func getProductSales(salonId: UUID? = nil, clientId: UUID? = nil, startDate: String? = nil, endDate: String? = nil) async throws -> [ProductSale] {
-        var queryItems: [String] = []
-        if let salonId { queryItems.append("salonId=\(salonId.uuidString)") }
-        if let clientId { queryItems.append("clientId=\(clientId.uuidString)") }
-        if let startDate { queryItems.append("startDate=\(startDate)") }
-        if let endDate { queryItems.append("endDate=\(endDate)") }
+    func getProductSales(
+        salonId: UUID? = nil,
+        appointmentId: UUID? = nil,
+        date: String? = nil,
+        month: String? = nil
+    ) async throws -> [ProductSale] {
+        var queryItems: [URLQueryItem] = []
+        if let salonId {
+            queryItems.append(URLQueryItem(name: "salonId", value: salonId.uuidString))
+        }
+        if let appointmentId {
+            queryItems.append(URLQueryItem(name: "appointmentId", value: appointmentId.uuidString))
+        }
+        if let date, !date.isEmpty {
+            queryItems.append(URLQueryItem(name: "date", value: date))
+        }
+        if let month, !month.isEmpty {
+            queryItems.append(URLQueryItem(name: "month", value: month))
+        }
         
-        var path = "/product-sales"
-        if !queryItems.isEmpty { path += "?" + queryItems.joined(separator: "&") }
-        
-        let response: APIResponse<[ProductSale]> = try await request(path: path)
+        let response: APIResponse<[ProductSale]> = try await request(
+            path: "/product-sales",
+            queryItems: queryItems.isEmpty ? nil : queryItems
+        )
         return response.data ?? []
     }
     

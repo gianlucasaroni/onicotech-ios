@@ -3,29 +3,34 @@ import SwiftUI
 // MARK: - Shimmer Effect Modifier
 
 struct ShimmerModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase: CGFloat = 0
     
     func body(content: Content) -> some View {
-        content
-            .overlay(
-                LinearGradient(
-                    colors: [
-                        .clear,
-                        .white.opacity(0.4),
-                        .clear
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
+        if reduceMotion {
+            content
+        } else {
+            content
+                .overlay(
+                    LinearGradient(
+                        colors: [
+                            .clear,
+                            .white.opacity(0.4),
+                            .clear
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .rotationEffect(.degrees(30))
+                    .offset(x: phase)
+                    .clipped()
                 )
-                .rotationEffect(.degrees(30))
-                .offset(x: phase)
-                .clipped()
-            )
-            .onAppear {
-                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
-                    phase = 400
+                .onAppear {
+                    withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
+                        phase = 400
+                    }
                 }
-            }
+        }
     }
 }
 
@@ -65,40 +70,38 @@ struct SkeletonCircle: View {
 
 struct DashboardSkeletonView: View {
     var body: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                // Header
-                VStack(alignment: .leading, spacing: 8) {
-                    SkeletonRect(width: 180, height: 14)
-                    SkeletonRect(width: 220, height: 32)
-                }
+        VStack(spacing: 20) {
+            // Header
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonRect(width: 180, height: 14)
+                SkeletonRect(width: 220, height: 32)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            
+            // Stat cards
+            HStack(spacing: 16) {
+                StatCardSkeleton()
+                StatCardSkeleton()
+            }
+            .padding(.horizontal)
+            
+            // Banner
+            SkeletonRect(height: 70, cornerRadius: 16)
+                .padding(.horizontal)
+            
+            // Next appointments header
+            SkeletonRect(width: 200, height: 18)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal)
-                
-                // Stat cards
-                HStack(spacing: 16) {
-                    StatCardSkeleton()
-                    StatCardSkeleton()
-                }
-                .padding(.horizontal)
-                
-                // Banner
-                SkeletonRect(height: 70, cornerRadius: 16)
+            
+            // Appointment rows
+            ForEach(0..<3, id: \.self) { _ in
+                AppointmentRowSkeleton()
                     .padding(.horizontal)
-                
-                // Next appointments header
-                SkeletonRect(width: 200, height: 18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                
-                // Appointment rows
-                ForEach(0..<3, id: \.self) { _ in
-                    AppointmentRowSkeleton()
-                        .padding(.horizontal)
-                }
             }
-            .padding(.vertical)
         }
+        .padding(.vertical)
     }
 }
 
@@ -114,8 +117,12 @@ struct StatCardSkeleton: View {
             SkeletonRect(width: 100, height: 12)
         }
         .padding(12)
-        .background(Color.systemBackgroundCompat)
+        .background(Color.secondaryGroupedBackgroundCompat)
         .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(Color.cardBorderHairline, lineWidth: 1)
+        )
         .shadow(color: Color.black.opacity(0.05), radius: 5, x: 0, y: 2)
     }
 }
@@ -219,48 +226,46 @@ struct ServiceRowSkeleton: View {
 
 struct StatisticsSkeletonView: View {
     var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                // Chart card
-                VStack(alignment: .leading, spacing: 16) {
-                    SkeletonRect(width: 220, height: 18)
-                    SkeletonRect(height: 200, cornerRadius: 12)
-                }
-                .padding()
-                .background(Color.secondaryGroupedBackgroundCompat)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .padding(.horizontal)
-                
-                // Pie chart
-                VStack(alignment: .leading, spacing: 16) {
-                    SkeletonRect(width: 120, height: 18)
-                    SkeletonCircle(size: 200)
-                        .frame(maxWidth: .infinity)
-                }
-                .padding()
-                .background(Color.secondaryGroupedBackgroundCompat)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .padding(.horizontal)
-                
-                // Top list
-                VStack(alignment: .leading, spacing: 12) {
-                    SkeletonRect(width: 140, height: 18)
-                        .padding(.horizontal)
-                    ForEach(0..<3, id: \.self) { _ in
-                        HStack {
-                            SkeletonRect(width: 130, height: 16)
-                            Spacer()
-                            SkeletonRect(width: 60, height: 16)
-                        }
-                        .padding()
-                        .background(Color.secondaryGroupedBackgroundCompat)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .padding(.horizontal)
+        VStack(spacing: 24) {
+            // Chart card
+            VStack(alignment: .leading, spacing: 16) {
+                SkeletonRect(width: 220, height: 18)
+                SkeletonRect(height: 200, cornerRadius: 12)
+            }
+            .padding()
+            .background(Color.secondaryGroupedBackgroundCompat)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal)
+            
+            // Pie chart
+            VStack(alignment: .leading, spacing: 16) {
+                SkeletonRect(width: 120, height: 18)
+                SkeletonCircle(size: 200)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding()
+            .background(Color.secondaryGroupedBackgroundCompat)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal)
+            
+            // Top list
+            VStack(alignment: .leading, spacing: 12) {
+                SkeletonRect(width: 140, height: 18)
+                    .padding(.horizontal)
+                ForEach(0..<3, id: \.self) { _ in
+                    HStack {
+                        SkeletonRect(width: 130, height: 16)
+                        Spacer()
+                        SkeletonRect(width: 60, height: 16)
                     }
+                    .padding()
+                    .background(Color.secondaryGroupedBackgroundCompat)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal)
                 }
             }
-            .padding(.vertical)
         }
+        .padding(.vertical)
     }
 }
 

@@ -40,7 +40,7 @@ struct SalonListView: View {
                                         
                                         if salon.isDefault {
                                             Text("PREDEFINITA")
-                                                .font(.system(size: 9, weight: .bold))
+                                                .font(.caption2.bold())
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
                                                 .background(Color.yellow.opacity(0.2))
@@ -50,7 +50,7 @@ struct SalonListView: View {
                                         
                                         if !salon.active {
                                             Text("INATTIVA")
-                                                .font(.system(size: 9, weight: .bold))
+                                                .font(.caption2.bold())
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
                                                 .background(Color.secondary.opacity(0.2))
@@ -72,10 +72,10 @@ struct SalonListView: View {
                                     
                                     HStack(spacing: 4) {
                                         Image(systemName: "link")
-                                            .font(.system(size: 10))
+                                            .font(.caption2)
                                             .foregroundStyle(.secondary)
                                         Text(salon.bookingPath)
-                                            .font(.system(size: 11, design: .monospaced))
+                                            .font(.caption.monospaced())
                                             .foregroundStyle(.secondary)
                                     }
                                 }
@@ -189,9 +189,29 @@ struct SalonListView: View {
             }
         } message: {
             if let salon = salonToDelete {
-                Text("Sei sicuro di voler eliminare la sede '\(salon.name)'?")
+                Text("Vuoi eliminare la sede \"\(salon.name)\"?")
             }
         }
+        .alert("Errore", isPresented: $viewModel.showError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(viewModel.errorMessage ?? "Si è verificato un errore imprevisto.")
+        }
+        .overlay(alignment: .bottom) {
+            if copiedSalonId != nil {
+                Label("Link prenotazione copiato negli appunti", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color.ctaGreen)
+                    .clipShape(Capsule())
+                    .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 4)
+                    .padding(.bottom, 20)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: copiedSalonId)
         .task {
             await viewModel.loadSalons()
         }
@@ -205,12 +225,7 @@ struct SalonListView: View {
     
     private func copyBookingLink(for salon: Salon) {
         let fullUrl = salon.bookingURL()
-        #if os(iOS)
-        UIPasteboard.general.string = fullUrl
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(fullUrl, forType: .string)
-        #endif
+        ClipboardHelper.copy(fullUrl)
         
         Haptics.play(.success)
         copiedSalonId = salon.id

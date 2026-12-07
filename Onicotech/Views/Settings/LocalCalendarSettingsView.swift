@@ -1,8 +1,14 @@
 import SwiftUI
 internal import EventKit
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 struct LocalCalendarSettingsView: View {
     @ObservedObject var calendarManager = CalendarManager.shared
+    @State private var showingPermissionDeniedAlert = false
     
     var body: some View {
         Form {
@@ -14,6 +20,7 @@ struct LocalCalendarSettingsView: View {
                                 let granted = await calendarManager.requestAccess()
                                 if !granted {
                                     calendarManager.isSyncEnabled = false
+                                    showingPermissionDeniedAlert = true
                                 }
                             }
                         }
@@ -21,7 +28,7 @@ struct LocalCalendarSettingsView: View {
             } header: {
                 Text("Stato Integrazione")
             } footer: {
-                Text("Sincronizza automaticamente gli appuntamenti presi su Onicotech con l'app nativa Calendario di iOS.")
+                Text("Sincronizza automaticamente gli appuntamenti presi su Onicotech con l'app nativa Calendario di questo dispositivo.")
                     .font(.caption2)
             }
             
@@ -64,12 +71,32 @@ struct LocalCalendarSettingsView: View {
                 .padding(.vertical, 4)
             }
         }
-        .navigationTitle("Calendario Locale (EventKit)")
+        .navigationTitle("Calendario Locale")
         .inlineNavigationTitle()
+        .alert("Permesso Calendario Negato", isPresented: $showingPermissionDeniedAlert) {
+            Button("Apri Impostazioni") {
+                openSystemSettings()
+            }
+            Button("Annulla", role: .cancel) { }
+        } message: {
+            Text("Per sincronizzare gli appuntamenti con il calendario locale, abilita l'accesso ai Calendari nelle Impostazioni di sistema.")
+        }
         .onAppear {
             if calendarManager.isSyncEnabled {
                 Task { let _ = await calendarManager.requestAccess() }
             }
         }
+    }
+    
+    private func openSystemSettings() {
+        #if os(iOS)
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+        #elseif os(macOS)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+            NSWorkspace.shared.open(url)
+        }
+        #endif
     }
 }

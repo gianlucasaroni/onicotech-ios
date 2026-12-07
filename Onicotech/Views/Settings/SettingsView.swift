@@ -4,6 +4,19 @@ struct SettingsView: View {
     @EnvironmentObject var authManager: AuthenticationManager
     @EnvironmentObject var salonManager: SalonManager
     @State private var showingLogoutAlert = false
+    @State private var isUpdatingBiometrics = false
+    @State private var biometricErrorMessage: String? = nil
+    @State private var showingBiometricError = false
+    
+    private var roleBadgeTitle: String {
+        if authManager.user?.isSuperadmin == true { return "SUPERADMIN" }
+        return salonManager.isOwner ? "TITOLARE" : "COLLABORATRICE"
+    }
+    
+    private var roleBadgeColor: Color {
+        if authManager.user?.isSuperadmin == true { return .orange }
+        return salonManager.isOwner ? .purple : .blue
+    }
     
     var body: some View {
         Form {
@@ -35,12 +48,12 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                             
                             HStack {
-                                Text(user.isOwner ? "TITOLARE" : "COLLABORATRICE")
-                                    .font(.system(size: 9, weight: .bold))
+                                Text(roleBadgeTitle)
+                                    .font(.caption2.bold())
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(user.isOwner ? Color.purple.opacity(0.15) : Color.blue.opacity(0.15))
-                                    .foregroundStyle(user.isOwner ? Color.purple : Color.blue)
+                                    .background(roleBadgeColor.opacity(0.15))
+                                    .foregroundStyle(roleBadgeColor)
                                     .clipShape(Capsule())
                             }
                         }
@@ -73,12 +86,21 @@ struct SettingsView: View {
                 }
                 
                 NavigationLink(destination: LocalCalendarSettingsView()) {
+                    #if os(macOS)
                     SettingsRow(
-                        title: "Calendario Locale iOS",
-                        subtitle: "Sincronizzazione EventKit su dispositivo",
+                        title: "Calendario Locale Mac",
+                        subtitle: "Sincronizzazione con l'app Calendario",
+                        icon: "macbook",
+                        iconColor: .green
+                    )
+                    #else
+                    SettingsRow(
+                        title: "Calendario Locale",
+                        subtitle: "Sincronizzazione con l'app Calendario del dispositivo",
                         icon: "iphone",
                         iconColor: .green
                     )
+                    #endif
                 }
             }
             
@@ -96,21 +118,34 @@ struct SettingsView: View {
             
             // MARK: - Sicurezza
             if authManager.hasBiometricHardware {
-                Section("Accesso e Sicurezza") {
-                    HStack {
-                        Label("Accesso rapido con \(authManager.biometricsName)", systemImage: authManager.biometricsIconName)
-                        Spacer()
-                        if authManager.hasBiometricsSaved {
-                            Text("Abilitato")
-                                .font(.caption)
-                                .fontWeight(.medium)
-                                .foregroundStyle(.green)
-                        } else {
-                            Text("Non configurato")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { authManager.isBiometricsEnabled },
+                        set: { newValue in
+                            Task {
+                                isUpdatingBiometrics = true
+                                defer { isUpdatingBiometrics = false }
+                                do {
+                                    try await authManager.setBiometricsEnabled(newValue)
+                                    Haptics.play(.success)
+                                } catch AuthError.biometricsCancelled {
+                                    // User cancelled biometric prompt
+                                } catch {
+                                    biometricErrorMessage = error.localizedDescription
+                                    showingBiometricError = true
+                                    Haptics.play(.error)
+                                }
+                            }
                         }
+                    )) {
+                        Label("Accesso rapido con \(authManager.biometricsName)", systemImage: authManager.biometricsIconName)
                     }
+                    .disabled(isUpdatingBiometrics)
+                } header: {
+                    Text("Accesso e Sicurezza")
+                } footer: {
+                    Text("Protegge il token di sessione con \(authManager.biometricsName) nel Portachiavi del dispositivo senza salvare la tua password.")
+                        .font(.caption2)
                 }
             }
             
@@ -137,6 +172,11 @@ struct SettingsView: View {
             }
         } message: {
             Text("Vuoi davvero uscire dall'app? Dovrai effettuare nuovamente l'accesso.")
+        }
+        .alert("Biometria", isPresented: $showingBiometricError) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(biometricErrorMessage ?? "Impossibile aggiornare le impostazioni biometriche.")
         }
     }
     

@@ -61,8 +61,14 @@ struct Appointment: Codable, Identifiable {
     var finalPrice: Int? // cents
     var notes: String?
     var status: AppointmentStatus?
+    var paymentMethod: String?
     var promotionId: UUID?
     var promotion: Promotion?
+    
+    var paymentMethodDisplay: String? {
+        guard let paymentMethod, !paymentMethod.isEmpty else { return nil }
+        return CheckoutPaymentMethod(rawValue: paymentMethod)?.displayName ?? paymentMethod.capitalized
+    }
     
     var servicesTotal: Int {
         services?.reduce(0) { $0 + ($1.price) } ?? 0
@@ -102,8 +108,7 @@ struct Appointment: Codable, Identifiable {
     }
 
     var formattedDiscountAmount: String {
-        let value = Double(discountAmount ?? 0) / 100.0
-        return String(format: "-€%.2f", value)
+        CurrencyFormatting.negativeDiscount(fromCents: discountAmount ?? 0)
     }
 
     var formattedFinalPrice: String {
@@ -172,6 +177,47 @@ struct UpdateAppointmentRequest: Codable {
     var notes: String?
     var promotionId: UUID?
     var status: AppointmentStatus
+}
+
+enum CheckoutPaymentMethod: String, Codable, CaseIterable, Identifiable {
+    case cash
+    case card
+    case satispay
+    case transfer
+    
+    var id: String { rawValue }
+    
+    var displayName: String {
+        switch self {
+        case .cash: return "Contanti"
+        case .card: return "POS / Carta"
+        case .satispay: return "Satispay"
+        case .transfer: return "Bonifico"
+        }
+    }
+    
+    var iconName: String {
+        switch self {
+        case .cash: return "banknote.fill"
+        case .card: return "creditcard.fill"
+        case .satispay: return "iphone.gen3.radiowaves.left.and.right"
+        case .transfer: return "building.columns.fill"
+        }
+    }
+}
+
+struct CheckoutProductItemRequest: Codable {
+    var productId: UUID
+    var quantity: Int
+    var unitPrice: Int // cents
+}
+
+struct CheckoutAppointmentRequest: Codable {
+    var paymentMethod: String
+    var amountPaid: Int?
+    var notes: String?
+    var promotionId: UUID?
+    var products: [CheckoutProductItemRequest]?
 }
 
 struct AppointmentProduct: Codable, Identifiable {
