@@ -7,6 +7,6 @@
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>com.gsdev.Onicotech</string>
+	<string>com.mpdev.Onicotech</string>
 </dict>
 </plist>
