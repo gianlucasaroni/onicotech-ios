@@ -12,6 +12,7 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
     @Published var isWatchPaired: Bool = false
     @Published var isWatchAppInstalled: Bool = false
     @Published var isReachable: Bool = false
+    @Published var lastSyncStatus: String?
     
     #if canImport(WatchConnectivity)
     private var session: WCSession?
@@ -43,9 +44,19 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
         }
         
         #if canImport(WatchConnectivity)
-        guard WCSession.isSupported(), let session, session.activationState == .activated else {
+        guard WCSession.isSupported(), let session else {
+            lastSyncStatus = "WatchConnectivity non supportato"
             return
         }
+        if session.activationState != .activated {
+            session.activate()
+            lastSyncStatus = "Attivazione sessione Watch..."
+            return
+        }
+        
+        self.isWatchPaired = session.isPaired
+        self.isWatchAppInstalled = session.isWatchAppInstalled
+        self.isReachable = session.isReachable
         
         let tokenToSync = currentToken ?? TokenStorage.accessToken ?? ""
         var payload: [String: Any] = [
@@ -63,16 +74,30 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
             payload["salonName"] = savedName ?? (savedSalonId == "all" ? "Tutte le Sedi" : "Salone")
         }
         
+        var contextError: String?
         do {
             try session.updateApplicationContext(payload)
         } catch {
+            contextError = error.localizedDescription
             print("[WatchConnectivity] updateApplicationContext error: \(error.localizedDescription)")
         }
+        
+        // Guaranteed FIFO background delivery even when sendMessage times out (IDS error 35)
+        session.transferUserInfo(payload)
         
         if session.isReachable {
             session.sendMessage(payload, replyHandler: nil) { err in
                 print("[WatchConnectivity] sendMessage error: \(err.localizedDescription)")
             }
+        }
+        
+        if let contextError {
+            lastSyncStatus = "Errore: \(contextError)"
+        } else {
+            let timeStr = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
+            lastSyncStatus = session.isReachable
+                ? "Inviato in tempo reale (\(timeStr))"
+                : "Accodato per il Watch (\(timeStr))"
         }
         #endif
     }
@@ -104,6 +129,20 @@ extension WatchConnectivityManager: WCSessionDelegate {
     nonisolated func sessionDidDeactivate(_ session: WCSession) {
         // Reactivate for multi-watch support
         session.activate()
+    }
+    
+    nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        let isPaired = session.isPaired
+        let isInstalled = session.isWatchAppInstalled
+        let reachable = session.isReachable
+        Task { @MainActor in
+            self.isWatchPaired = isPaired
+            self.isWatchAppInstalled = isInstalled
+            self.isReachable = reachable
+            if isInstalled {
+                self.syncState()
+            }
+        }
     }
     
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {

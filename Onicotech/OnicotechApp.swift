@@ -13,6 +13,7 @@ struct OnicotechApp: App {
     @StateObject private var salonManager = SalonManager()
     @State private var router = NavigationRouter()
     @State private var commandPaletteState = CommandPaletteState()
+    @Environment(\.scenePhase) private var scenePhase
     
     init() {
         KingfisherConfigurator.configure()
@@ -27,6 +28,13 @@ struct OnicotechApp: App {
             ContentView(router: router, commandPaletteState: commandPaletteState)
                 .environmentObject(authManager)
                 .environmentObject(salonManager)
+                #if os(iOS)
+                .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .active && authManager.isAuthenticated {
+                        WatchConnectivityManager.shared.syncState()
+                    }
+                }
+                #endif
                 #if os(macOS)
                 .frame(minWidth: 900, minHeight: 620)
                 #endif

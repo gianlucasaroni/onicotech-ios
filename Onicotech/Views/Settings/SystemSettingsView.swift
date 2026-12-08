@@ -77,6 +77,25 @@ struct SystemSettingsView: View {
                     }
                 }
                 
+                HStack {
+                    Label("Raggiungibilità", systemImage: "dot.radiowaves.left.and.right")
+                    Spacer()
+                    Text(watchConnectivity.isReachable ? "Connesso" : "In background")
+                        .font(.caption)
+                        .foregroundStyle(watchConnectivity.isReachable ? .green : .secondary)
+                }
+                
+                if let lastSync = watchConnectivity.lastSyncStatus {
+                    HStack {
+                        Text("Ultimo invio")
+                        Spacer()
+                        Text(lastSync)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+                
                 Button {
                     watchConnectivity.syncState()
                     Haptics.play(.success)

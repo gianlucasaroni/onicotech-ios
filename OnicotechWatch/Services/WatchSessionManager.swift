@@ -129,8 +129,12 @@ extension WatchSessionManager: WCSessionDelegate {
             if let cachedPayload {
                 self.handlePayload(cachedPayload)
             }
-            if isActivated {
-                self.requestPhoneSync()
+            if isActivated && !self.isAuthenticated {
+                // Brief delay lets the WatchConnectivity IDS link finish warming up before sendMessage
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                if !self.isAuthenticated {
+                    self.requestPhoneSync()
+                }
             }
         }
     }
@@ -147,6 +151,13 @@ extension WatchSessionManager: WCSessionDelegate {
     
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String : Any]) {
         let payload = WatchSyncPayload(from: applicationContext)
+        Task { @MainActor in
+            self.handlePayload(payload)
+        }
+    }
+    
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String : Any] = [:]) {
+        let payload = WatchSyncPayload(from: userInfo)
         Task { @MainActor in
             self.handlePayload(payload)
         }
