@@ -3,11 +3,9 @@ import SwiftUI
 struct WatchAppointmentDetailView: View {
     let appointmentId: UUID
     let initialAppointment: WatchAppointment
-    var onComplete: () -> Void
-    var onOpenTimer: () -> Void
     
     @EnvironmentObject var appointmentsVM: WatchAppointmentsViewModel
-    @State private var showingCompleteConfirm = false
+    @State private var showingCheckout = false
     
     private var appointment: WatchAppointment {
         appointmentsVM.appointments.first(where: { $0.id == appointmentId }) ?? initialAppointment
@@ -55,7 +53,30 @@ struct WatchAppointmentDetailView: View {
                         .foregroundStyle(statusColor)
                 }
                 
-                // Allergies Alert (unified semantic red across Watch & iOS)
+                // Price & Payment Summary
+                if let price = appointment.formattedPrice {
+                    HStack {
+                        Label(appointment.isCompleted ? "Incassato" : "Prezzo", systemImage: "eurosign.circle")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        
+                        Spacer()
+                        
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(price)
+                                .font(.caption2.bold())
+                                .monospacedDigit()
+                                .foregroundStyle(appointment.isCompleted ? .green : .primary)
+                            if let paymentLabel = appointment.paymentMethodDisplay {
+                                Text(paymentLabel)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                
+                // Allergies Alert
                 if appointment.hasAllergies, let allergies = appointment.allergies {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 4) {
@@ -87,48 +108,31 @@ struct WatchAppointmentDetailView: View {
                     }
                 }
                 
-                // Actions
+                // Primary Action: Complete & Collect Payment
                 if !appointment.isCompleted && !appointment.isCancelled {
-                    VStack(spacing: 6) {
-                        Button {
-                            showingCompleteConfirm = true
-                        } label: {
-                            HStack {
-                                Image(systemName: "checkmark.circle.fill")
-                                Text("Segna Completato")
-                            }
-                            .font(.caption.bold())
-                            .frame(maxWidth: .infinity)
+                    Button {
+                        showingCheckout = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark.circle.fill")
+                            Text("Completa e Incassa")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
-                        .tint(.green)
-                        
-                        Button(action: onOpenTimer) {
-                            HStack {
-                                Image(systemName: "timer")
-                                Text("Avvia Timer Lampada")
-                            }
-                            .font(.caption.bold())
-                            .frame(maxWidth: .infinity)
-                        }
-                        .tint(Color.accentColor)
+                        .font(.caption.bold())
+                        .frame(maxWidth: .infinity)
                     }
+                    .tint(.green)
                     .padding(.top, 4)
                 }
             }
             .padding(.horizontal)
         }
         .navigationTitle("Dettaglio")
-        .confirmationDialog(
-            "Completare il trattamento?",
-            isPresented: $showingCompleteConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Segna Completato") {
-                onComplete()
+        .sheet(isPresented: $showingCheckout) {
+            NavigationStack {
+                WatchCheckoutSheet(appointment: appointment)
             }
-            Button("Annulla", role: .cancel) { }
-        } message: {
-            Text("Vuoi segnare come completato l'appuntamento di \(appointment.clientName)?")
         }
     }
 }

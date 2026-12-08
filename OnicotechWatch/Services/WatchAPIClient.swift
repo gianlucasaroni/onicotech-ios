@@ -37,6 +37,8 @@ final class WatchAPIClient {
     
     private struct RawSingleResponse: Codable {
         let data: RawAppointment?
+        let message: String?
+        let error: String?
     }
     
     private struct RawAppointment: Codable {
@@ -55,6 +57,7 @@ final class WatchAPIClient {
         let finalPrice: Int?
         let notes: String?
         let status: String?
+        let paymentMethod: String?
     }
     
     private struct RawClient: Codable {
@@ -71,16 +74,9 @@ final class WatchAPIClient {
         let price: Int?
     }
     
-    private struct WatchUpdateAppointmentRequest: Encodable {
-        let date: String
-        let startTime: String
-        let clientId: UUID
-        let salonId: UUID?
-        let staffMemberId: UUID?
-        let serviceIds: [UUID]
-        let promotionId: UUID?
-        let notes: String?
-        let status: String
+    private struct WatchCheckoutRequest: Encodable {
+        let paymentMethod: String
+        let amountPaid: Int
     }
     
     private func applyHeaders(to request: inout URLRequest, token: String, salonId: String?) {
@@ -135,48 +131,33 @@ final class WatchAPIClient {
             .sorted { $0.startTime < $1.startTime }
     }
     
-    /// Persists an appointment status change to `completed` via `PUT /appointments/:id`.
-    func markAppointmentCompleted(_ appointment: WatchAppointment) async throws {
+    /// Completes an appointment and records the collected amount and payment method via `POST /appointments/:id/checkout`.
+    func checkoutAppointment(
+        _ appointment: WatchAppointment,
+        amountPaidCents: Int,
+        paymentMethod: WatchPaymentMethod
+    ) async throws -> WatchAppointment? {
         let sessionManager = WatchSessionManager.shared
         guard let token = sessionManager.authToken, !token.isEmpty else {
             throw WatchAPIError.unauthenticated
         }
         
-        var target = appointment
-        // If required identifiers were missing from the list response, fetch full details first.
-        if target.clientId == nil || target.serviceIds.isEmpty {
-            if let fetched = try await fetchAppointment(id: appointment.id, token: token, sessionManager: sessionManager) {
-                target = fetched
-            }
-        }
-        
-        guard let clientId = target.clientId, !target.serviceIds.isEmpty else {
-            throw WatchAPIError.serverError("Dati appuntamento incompleti per il completamento")
-        }
-        
-        guard let url = URL(string: "\(sessionManager.serverUrl)/appointments/\(target.id.uuidString)") else {
+        guard let url = URL(string: "\(sessionManager.serverUrl)/appointments/\(appointment.id.uuidString)/checkout") else {
             throw WatchAPIError.invalidURL
         }
         
-        let payload = WatchUpdateAppointmentRequest(
-            date: target.date,
-            startTime: target.startTime,
-            clientId: clientId,
-            salonId: target.salonId,
-            staffMemberId: target.staffMemberId,
-            serviceIds: target.serviceIds,
-            promotionId: target.promotionId,
-            notes: target.notes,
-            status: "completed"
+        let payload = WatchCheckoutRequest(
+            paymentMethod: paymentMethod.rawValue,
+            amountPaid: max(0, amountPaidCents)
         )
         
         var request = URLRequest(url: url)
-        request.httpMethod = "PUT"
+        request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        applyHeaders(to: &request, token: token, salonId: target.salonId?.uuidString ?? sessionManager.salonId)
+        applyHeaders(to: &request, token: token, salonId: appointment.salonId?.uuidString ?? sessionManager.salonId)
         request.httpBody = try JSONEncoder().encode(payload)
         
-        let (_, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw WatchAPIError.serverError("Risposta server non valida")
         }
@@ -184,25 +165,18 @@ final class WatchAPIClient {
             throw WatchAPIError.unauthenticated
         }
         guard (200...299).contains(httpResponse.statusCode) else {
-            throw WatchAPIError.serverError("Impossibile completare (errore \(httpResponse.statusCode))")
+            if let errResp = try? JSONDecoder().decode(RawSingleResponse.self, from: data),
+               let msg = errResp.message ?? errResp.error, !msg.isEmpty {
+                throw WatchAPIError.serverError(msg)
+            }
+            throw WatchAPIError.serverError("Impossibile incassare (errore \(httpResponse.statusCode))")
         }
-    }
-    
-    private func fetchAppointment(id: UUID, token: String, sessionManager: WatchSessionManager) async throws -> WatchAppointment? {
-        guard let url = URL(string: "\(sessionManager.serverUrl)/appointments/\(id.uuidString)") else {
-            throw WatchAPIError.invalidURL
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        applyHeaders(to: &request, token: token, salonId: sessionManager.salonId)
         
-        let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
-            return nil
+        if let decoded = try? JSONDecoder().decode(RawSingleResponse.self, from: data),
+           let raw = decoded.data {
+            return mapAppointment(raw)
         }
-        let decoded = try JSONDecoder().decode(RawSingleResponse.self, from: data)
-        guard let raw = decoded.data else { return nil }
-        return mapAppointment(raw)
+        return nil
     }
     
     private func mapAppointment(_ raw: RawAppointment) -> WatchAppointment? {
@@ -234,7 +208,8 @@ final class WatchAPIClient {
             priceCents: raw.finalPrice ?? raw.totalPrice,
             notes: raw.notes,
             allergies: raw.client?.allergies,
-            status: raw.status ?? "scheduled"
+            status: raw.status ?? "scheduled",
+            paymentMethod: raw.paymentMethod
         )
     }
 }

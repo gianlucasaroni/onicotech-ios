@@ -1,29 +1,25 @@
 import SwiftUI
 
+/// Highlighted card for the current/next open appointment with 1-tap checkout access.
 struct ActiveAppointmentCard<Destination: View>: View {
     let appointment: WatchAppointment
-    var onComplete: () -> Void
-    var onOpenTimer: () -> Void
+    var onCheckout: () -> Void
     let detailDestination: () -> Destination
-    
-    @State private var showingCompleteConfirm = false
     
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             NavigationLink(destination: detailDestination) {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Circle()
-                            .fill(Color.green)
-                            .frame(width: 8, height: 8)
-                        Text("IN CORSO")
+                        Text("PROSSIMO")
                             .font(.caption2.bold())
-                            .foregroundStyle(.green)
+                            .foregroundStyle(Color.accentColor)
                         
                         Spacer()
                         
                         Text(appointment.timeRangeFormatted)
-                            .font(.caption2)
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                     
@@ -33,10 +29,20 @@ struct ActiveAppointmentCard<Destination: View>: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     
-                    Text(appointment.serviceName)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(appointment.serviceName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        
+                        if let price = appointment.formattedPrice {
+                            Spacer(minLength: 2)
+                            Text(price)
+                                .font(.caption2.bold())
+                                .monospacedDigit()
+                                .foregroundStyle(.green)
+                        }
+                    }
                     
                     if appointment.hasAllergies, let allergies = appointment.allergies {
                         HStack(spacing: 4) {
@@ -59,45 +65,22 @@ struct ActiveAppointmentCard<Destination: View>: View {
             .buttonStyle(.plain)
             .accessibilityHint("Tocca per aprire il dettaglio dell'appuntamento")
             
-            HStack(spacing: 8) {
-                Button {
-                    showingCompleteConfirm = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark")
-                        Text("Fine")
-                    }
-                    .font(.caption.bold())
+            Button(action: onCheckout) {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                    Text("Completa e Incassa")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
-                .tint(.green)
-                .accessibilityLabel("Completa trattamento di \(appointment.clientName)")
-                
-                Button(action: onOpenTimer) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "timer")
-                        Text("Timer")
-                    }
-                    .font(.caption.bold())
-                }
-                .tint(Color.accentColor)
-                .accessibilityLabel("Apri timer lampada UV")
+                .font(.caption.bold())
+                .frame(maxWidth: .infinity)
             }
+            .tint(.green)
             .padding(.top, 2)
+            .accessibilityLabel("Completa e incassa appuntamento di \(appointment.clientName)")
         }
         .padding(10)
         .background(Color.white.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .confirmationDialog(
-            "Completare il trattamento?",
-            isPresented: $showingCompleteConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Segna Completato") {
-                onComplete()
-            }
-            Button("Annulla", role: .cancel) { }
-        } message: {
-            Text("Vuoi segnare come completato l'appuntamento di \(appointment.clientName)?")
-        }
     }
 }

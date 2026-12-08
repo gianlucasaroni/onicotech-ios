@@ -4,9 +4,9 @@ struct NextAppointmentCard: View {
     let appointment: WatchAppointment
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text("PROSSIMO")
+                Text("A SEGUIRE")
                     .font(.caption2.bold())
                     .foregroundStyle(.blue)
                 
@@ -14,6 +14,7 @@ struct NextAppointmentCard: View {
                 
                 Text(appointment.startTime)
                     .font(.caption2.bold())
+                    .monospacedDigit()
                     .foregroundStyle(.primary)
             }
             
@@ -23,10 +24,20 @@ struct NextAppointmentCard: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             
-            Text(appointment.serviceName)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(appointment.serviceName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                
+                if let price = appointment.formattedPrice {
+                    Spacer(minLength: 2)
+                    Text(price)
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
             
             if appointment.hasAllergies, let allergies = appointment.allergies {
                 HStack(spacing: 4) {

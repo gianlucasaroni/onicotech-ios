@@ -23,24 +23,23 @@ final class WatchAppointmentsViewModel: ObservableObject {
         appointments.count
     }
     
-    /// Finds the currently active treatment (not completed, closest to current time).
-    var activeAppointment: WatchAppointment? {
-        let activeList = appointments.filter { !$0.isCompleted && !$0.isCancelled }
-        guard !activeList.isEmpty else { return nil }
+    /// Finds the current or next open appointment closest to current time.
+    var primaryAppointment: WatchAppointment? {
+        let openList = appointments.filter { !$0.isCompleted && !$0.isCancelled }
+        guard !openList.isEmpty else { return nil }
         
         let now = Date()
         let calendar = Calendar.current
-        let currentHour = calendar.component(.hour, from: now)
-        let currentMin = calendar.component(.minute, from: now)
-        let currentTotalMins = currentHour * 60 + currentMin
+        let currentTotalMins = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
         
-        // Find appointment that spans current time
-        for apt in activeList {
+        for apt in openList {
             let startParts = apt.startTime.split(separator: ":").compactMap { Int($0) }
             if startParts.count == 2 {
                 let startMins = startParts[0] * 60 + startParts[1]
                 let endMins: Int
-                if let end = apt.endTime, let endParts = Optional(end.split(separator: ":").compactMap { Int($0) }), endParts.count == 2 {
+                if let end = apt.endTime,
+                   let endParts = Optional(end.split(separator: ":").compactMap { Int($0) }),
+                   endParts.count == 2 {
                     endMins = endParts[0] * 60 + endParts[1]
                 } else {
                     endMins = startMins + 60
@@ -52,21 +51,15 @@ final class WatchAppointmentsViewModel: ObservableObject {
             }
         }
         
-        // Default to first active appointment
-        return activeList.first
+        return openList.first
     }
     
-    /// Finds the next upcoming appointment after the currently active one.
+    /// Finds the following open appointment after `primaryAppointment`.
     var nextAppointment: WatchAppointment? {
-        guard let active = activeAppointment else { return nil }
-        let remaining = appointments.filter {
-            !$0.isCompleted && !$0.isCancelled && $0.id != active.id
+        guard let primary = primaryAppointment else { return nil }
+        return appointments.first {
+            !$0.isCompleted && !$0.isCancelled && $0.id != primary.id
         }
-        return remaining.first
-    }
-    
-    var upcomingList: [WatchAppointment] {
-        appointments.filter { !$0.isCompleted && !$0.isCancelled }
     }
     
     func loadAppointments() async {
@@ -79,7 +72,6 @@ final class WatchAppointmentsViewModel: ObservableObject {
             self.appointments = fetched
             self.lastRefresh = Date()
             self.isLoading = false
-            // Update widget schedule with upcoming appointments
             updateWidgetSchedule(with: fetched)
             #if canImport(WatchKit)
             WKInterfaceDevice.current().play(.click)
@@ -118,43 +110,53 @@ final class WatchAppointmentsViewModel: ObservableObject {
         )
         AppointmentSchedule.replace(with: schedule)
         
-        // Request widget reload
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: AppointmentSchedule.widgetKind)
         #endif
     }
     
-    func markCompleted(id: UUID) {
+    /// Completes an appointment and saves the collected amount + payment method.
+    /// Returns `nil` on success, or a localized error string on failure.
+    func checkout(
+        id: UUID,
+        amountPaidCents: Int,
+        paymentMethod: WatchPaymentMethod
+    ) async -> String? {
         guard !completingIds.contains(id),
               let index = appointments.firstIndex(where: { $0.id == id }) else {
-            return
+            return nil
         }
         
         let original = appointments[index]
         completingIds.insert(id)
         errorMessage = nil
+        defer { completingIds.remove(id) }
         
-        // Optimistic UI update
-        appointments[index].status = "completed"
-        
-        Task {
-            defer { completingIds.remove(id) }
-            do {
-                try await WatchAPIClient.shared.markAppointmentCompleted(original)
-                updateWidgetSchedule(with: appointments)
-                #if canImport(WatchKit)
-                WKInterfaceDevice.current().play(.success)
-                #endif
-            } catch {
-                // Rollback optimistic update on failure
-                if let currentIdx = appointments.firstIndex(where: { $0.id == id }) {
-                    appointments[currentIdx].status = original.status
+        do {
+            let updated = try await WatchAPIClient.shared.checkoutAppointment(
+                original,
+                amountPaidCents: amountPaidCents,
+                paymentMethod: paymentMethod
+            )
+            if let currentIdx = appointments.firstIndex(where: { $0.id == id }) {
+                if let updated {
+                    appointments[currentIdx] = updated
+                } else {
+                    appointments[currentIdx].status = "completed"
+                    appointments[currentIdx].priceCents = amountPaidCents
+                    appointments[currentIdx].paymentMethod = paymentMethod.rawValue
                 }
-                errorMessage = error.localizedDescription
-                #if canImport(WatchKit)
-                WKInterfaceDevice.current().play(.failure)
-                #endif
             }
+            updateWidgetSchedule(with: appointments)
+            #if canImport(WatchKit)
+            WKInterfaceDevice.current().play(.success)
+            #endif
+            return nil
+        } catch {
+            #if canImport(WatchKit)
+            WKInterfaceDevice.current().play(.failure)
+            #endif
+            return error.localizedDescription
         }
     }
 }
