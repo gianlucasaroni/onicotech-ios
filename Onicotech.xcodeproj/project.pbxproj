@@ -8,7 +8,32 @@
 
 /* Begin PBXBuildFile section */
 		A30054F22F3DD049008ABDCD /* Kingfisher in Frameworks */ = {isa = PBXBuildFile; productRef = A30054F12F3DD049008ABDCD /* Kingfisher */; };
+		A39000102F3B3BF400B6BDC3 /* OnicotechWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = A39000022F3B3BF400B6BDC3 /* OnicotechWatch.app */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A39000112F3B3BF400B6BDC3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A376C1BF2F3B3BF400B6BDC3 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A39000012F3B3BF400B6BDC3;
+			remoteInfo = OnicotechWatch;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A39000122F3B3BF400B6BDC3 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				A39000102F3B3BF400B6BDC3 /* OnicotechWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A376C1C72F3B3BF400B6BDC3 /* Onicotech.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Onicotech.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -98,10 +123,12 @@
 				A376C1C32F3B3BF400B6BDC3 /* Sources */,
 				A376C1C42F3B3BF400B6BDC3 /* Frameworks */,
 				A376C1C52F3B3BF400B6BDC3 /* Resources */,
+				A39000122F3B3BF400B6BDC3 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A39000132F3B3BF400B6BDC3 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A376C1C92F3B3BF400B6BDC3 /* Onicotech */,
@@ -208,6 +235,15 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A39000132F3B3BF400B6BDC3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = A39000012F3B3BF400B6BDC3 /* OnicotechWatch */;
+			targetProxy = A39000112F3B3BF400B6BDC3 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A376C1D02F3B3BF500B6BDC3 /* Debug */ = {
