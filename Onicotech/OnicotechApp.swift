@@ -16,6 +16,10 @@ struct OnicotechApp: App {
     
     init() {
         KingfisherConfigurator.configure()
+        #if os(iOS)
+        // Activate WCSession immediately on launch (including background WatchConnectivity wakeups)
+        _ = WatchConnectivityManager.shared
+        #endif
     }
     
     var body: some Scene {

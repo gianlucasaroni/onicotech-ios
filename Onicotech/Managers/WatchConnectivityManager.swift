@@ -36,8 +36,10 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
         if let token { self.currentToken = token }
         if clearSalon {
             self.currentSalon = nil
+            UserDefaults.standard.set("Tutte le Sedi", forKey: "selectedSalonName")
         } else if let salon {
             self.currentSalon = salon
+            UserDefaults.standard.set(salon.name, forKey: "selectedSalonName")
         }
         
         #if canImport(WatchConnectivity)
@@ -48,7 +50,8 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
         let tokenToSync = currentToken ?? TokenStorage.accessToken ?? ""
         var payload: [String: Any] = [
             "authToken": tokenToSync,
-            "serverUrl": APIClient.baseServerURL
+            "serverUrl": APIClient.baseServerURL,
+            "syncedAt": Date().timeIntervalSince1970
         ]
         
         if let salon = currentSalon {
@@ -56,7 +59,8 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
             payload["salonName"] = salon.name
         } else if let savedSalonId = UserDefaults.standard.string(forKey: "selectedSalonId"), !savedSalonId.isEmpty {
             payload["salonId"] = savedSalonId
-            payload["salonName"] = savedSalonId == "all" ? "Tutte le Sedi" : "Salone"
+            let savedName = UserDefaults.standard.string(forKey: "selectedSalonName")
+            payload["salonName"] = savedName ?? (savedSalonId == "all" ? "Tutte le Sedi" : "Salone")
         }
         
         do {
@@ -106,6 +110,9 @@ extension WatchConnectivityManager: WCSessionDelegate {
         let reachable = session.isReachable
         Task { @MainActor in
             self.isReachable = reachable
+            if reachable {
+                self.syncState()
+            }
         }
     }
     
@@ -119,6 +126,8 @@ extension WatchConnectivityManager: WCSessionDelegate {
             ]
             if let savedSalonId = UserDefaults.standard.string(forKey: "selectedSalonId"), !savedSalonId.isEmpty {
                 reply["salonId"] = savedSalonId
+                let savedName = UserDefaults.standard.string(forKey: "selectedSalonName")
+                reply["salonName"] = savedName ?? (savedSalonId == "all" ? "Tutte le Sedi" : "Salone")
             }
             replyHandler(reply)
         } else {

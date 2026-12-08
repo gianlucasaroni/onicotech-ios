@@ -22,7 +22,8 @@ private struct WatchSyncPayload: Sendable {
 final class WatchSessionManager: NSObject, ObservableObject {
     static let shared = WatchSessionManager()
     
-    static let defaultServerURL = "https://dokploy-1.tail74c1a.ts.net/onicotech-api/api/v1"
+    static let defaultServerURL = "https://onicotech.gslab.cc/onicotech-api/api/v1"
+    private static let legacyServerHost = "dokploy-1.tail74c1a.ts.net"
     
     @Published var authToken: String?
     @Published var salonId: String?
@@ -48,7 +49,8 @@ final class WatchSessionManager: NSObject, ObservableObject {
         self.salonName = UserDefaults.standard.string(forKey: userDefaultsSalonNameKey) ?? "Salone"
         
         if let savedServer = UserDefaults.standard.string(forKey: userDefaultsServerUrlKey),
-           Self.isValidSecureServerURL(savedServer) {
+           Self.isValidSecureServerURL(savedServer),
+           !savedServer.contains(Self.legacyServerHost) {
             self.serverUrl = savedServer
         } else {
             UserDefaults.standard.removeObject(forKey: userDefaultsServerUrlKey)
@@ -65,7 +67,15 @@ final class WatchSessionManager: NSObject, ObservableObject {
     func requestPhoneSync() {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
-        guard session.activationState == .activated, session.isReachable else { return }
+        guard session.activationState == .activated else { return }
+        
+        // Immediately apply any cached applicationContext delivered while the Watch app was closed
+        let cachedContext = session.receivedApplicationContext
+        if !cachedContext.isEmpty {
+            handlePayload(WatchSyncPayload(from: cachedContext))
+        }
+        
+        guard session.isReachable else { return }
         
         session.sendMessage(["request": "syncState"]) { [weak self] reply in
             let payload = WatchSyncPayload(from: reply)
@@ -111,8 +121,14 @@ extension WatchSessionManager: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         let reachable = session.isReachable
         let isActivated = (activationState == .activated)
+        let cachedPayload = session.receivedApplicationContext.isEmpty
+            ? nil
+            : WatchSyncPayload(from: session.receivedApplicationContext)
         Task { @MainActor in
             self.isReachable = reachable
+            if let cachedPayload {
+                self.handlePayload(cachedPayload)
+            }
             if isActivated {
                 self.requestPhoneSync()
             }
@@ -123,6 +139,9 @@ extension WatchSessionManager: WCSessionDelegate {
         let reachable = session.isReachable
         Task { @MainActor in
             self.isReachable = reachable
+            if reachable && !self.isAuthenticated {
+                self.requestPhoneSync()
+            }
         }
     }
     
