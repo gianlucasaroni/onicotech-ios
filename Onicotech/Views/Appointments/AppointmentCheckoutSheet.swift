@@ -9,7 +9,8 @@ struct AppointmentCheckoutSheet: View {
     @EnvironmentObject var salonManager: SalonManager
     
     @State private var paymentMethod: CheckoutPaymentMethod = .cash
-    @State private var cashReceivedText: String = ""
+    @State private var isManualPrice: Bool = false
+    @State private var manualPriceText: String = ""
     @State private var notes: String = ""
     @State private var extraCartItems: [CartItem] = []
     @State private var availableProducts: [Product] = []
@@ -31,17 +32,15 @@ struct AppointmentCheckoutSheet: View {
         extraCartItems.reduce(0) { $0 + $1.subtotal }
     }
     
-    private var grandTotalCents: Int {
+    private var calculatedListTotalCents: Int {
         baseAppointmentTotalCents + extraProductsTotalCents
     }
     
-    private var cashReceivedCents: Int? {
-        CurrencyFormatting.cents(from: cashReceivedText)
-    }
-    
-    private var changeDueCents: Int? {
-        guard paymentMethod == .cash, let received = cashReceivedCents else { return nil }
-        return received - grandTotalCents
+    private var grandTotalCents: Int {
+        if isManualPrice {
+            return max(0, CurrencyFormatting.cents(from: manualPriceText) ?? 0)
+        }
+        return calculatedListTotalCents
     }
     
     var body: some View {
@@ -239,13 +238,20 @@ struct AppointmentCheckoutSheet: View {
                 .padding(.vertical, 4)
             }
             
-            // Cash Received & Automatic Change Calculator
-            if paymentMethod == .cash {
-                Section("Contanti & Calcolo Resto") {
+            // Manual Price / Omaggio Override
+            Section {
+                Toggle("Importo Manuale / Omaggio", isOn: $isManualPrice.animation())
+                    .onChange(of: isManualPrice) { _, enabled in
+                        if enabled && manualPriceText.isEmpty {
+                            manualPriceText = CurrencyFormatting.editableInput(fromCents: calculatedListTotalCents)
+                        }
+                    }
+                
+                if isManualPrice {
                     HStack {
-                        Text("Importo Ricevuto")
+                        Text("Importo da Incassare")
                         Spacer()
-                        TextField("0,00", text: $cashReceivedText)
+                        TextField("0,00", text: $manualPriceText)
                             .decimalKeyboard()
                             .multilineTextAlignment(.trailing)
                             .frame(width: 100)
@@ -255,27 +261,17 @@ struct AppointmentCheckoutSheet: View {
                     
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            quickCashButton(label: "Esatto", cents: grandTotalCents)
-                            ForEach([2000, 5000, 10000], id: \.self) { presetCents in
-                                if presetCents >= grandTotalCents {
-                                    quickCashButton(label: CurrencyFormatting.wholeEuros(fromCents: presetCents), cents: presetCents)
-                                }
+                            manualPresetButton(label: "Omaggio (0 €)", cents: 0, isFree: true)
+                            ForEach([1000, 1500, 2000, 2500], id: \.self) { presetCents in
+                                manualPresetButton(label: CurrencyFormatting.wholeEuros(fromCents: presetCents), cents: presetCents)
                             }
                         }
                         .padding(.vertical, 2)
                     }
-                    
-                    if let diff = changeDueCents {
-                        HStack {
-                            Text(diff >= 0 ? "Resto da consegnare" : "Importo mancante")
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text(CurrencyFormatting.euros(fromCents: abs(diff)))
-                                .font(.headline.weight(.bold))
-                                .monospacedDigit()
-                                .foregroundStyle(diff >= 0 ? .green : .red)
-                        }
-                    }
+                }
+            } footer: {
+                if isManualPrice {
+                    Text("Listino originale: \(CurrencyFormatting.euros(fromCents: calculatedListTotalCents))")
                 }
             }
             
@@ -349,16 +345,6 @@ struct AppointmentCheckoutSheet: View {
                     .monospacedDigit()
             }
             
-            if let change = changeDueCents, change > 0 {
-                Text("Resto consegnato: \(CurrencyFormatting.euros(fromCents: change))")
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Color.green.opacity(0.12))
-                    .foregroundStyle(.green)
-                    .clipShape(Capsule())
-            }
-            
             if let receiptURL = whatsappReceiptURL(for: finished) {
                 Link(destination: receiptURL) {
                     Label("Invia Riepilogo su WhatsApp", systemImage: "message.fill")
@@ -394,18 +380,19 @@ struct AppointmentCheckoutSheet: View {
     
     // MARK: - Helpers
     
-    private func quickCashButton(label: String, cents: Int) -> some View {
+    private func manualPresetButton(label: String, cents: Int, isFree: Bool = false) -> some View {
         Button {
             Haptics.play(.selection)
-            cashReceivedText = CurrencyFormatting.editableInput(fromCents: cents)
+            isManualPrice = true
+            manualPriceText = CurrencyFormatting.editableInput(fromCents: cents)
         } label: {
             Text(label)
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .frame(minHeight: 36)
-                .background(Color.accentColor.opacity(0.12))
-                .foregroundStyle(Color.accentColor)
+                .background((isFree ? Color.green : Color.accentColor).opacity(0.14))
+                .foregroundStyle(isFree ? Color.ctaGreen : Color.accentColor)
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)

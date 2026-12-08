@@ -79,6 +79,11 @@ struct Appointment: Codable, Identifiable {
     }
 
     var calculatedGrandTotal: Int {
+        // Once completed, finalPrice is the authoritative collected amount (including 0€ Omaggio).
+        if status == .completed, let final = finalPrice {
+            return max(0, final)
+        }
+
         let serv = servicesTotal
         let prod = productsTotal
         let discount = discountAmount ?? 0
