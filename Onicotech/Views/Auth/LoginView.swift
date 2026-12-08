@@ -1,5 +1,5 @@
 import SwiftUI
-internal import LocalAuthentication
+import LocalAuthentication
 
 struct LoginView: View {
     @EnvironmentObject var authManager: AuthenticationManager
