@@ -9,12 +9,14 @@ Questi script compilano in **Release**, rinnovano la firma e reinstallano su iPh
 
 Esegui i comandi dalla cartella `onicotech-ios` sul Mac:
 
-### 1. Rinnovo manuale immediato
+### 1. Rinnovo manuale immediato (con scelta interattiva del dispositivo)
 ```bash
 ./scripts/resign-and-install.sh
 ```
+Quando lo lanci senza `--device`, mostra la lista numerata di tutti gli iPhone/iPad abbinati (con stato USB/Wi-Fi/offline) e ti fa scegliere su quale installare (Invio seleziona `[1]`).
+
 Opzioni utili:
-- Specificare un iPhone per nome o UDID:
+- Saltare la scelta e puntare direttamente a un dispositivo per nome o UDID:
   ```bash
   ./scripts/resign-and-install.sh --device "iPhone di Gianluca"
   ```
@@ -32,6 +34,10 @@ Opzioni utili:
 ### 2. Attivare il rinnovo automatico (Lunedì e Giovedì alle 21:00)
 ```bash
 ./scripts/setup-auto-resign.sh
+```
+Oppure vincolandolo a un dispositivo specifico:
+```bash
+./scripts/setup-auto-resign.sh --device "iPhone di Gianluca"
 ```
 > Se il Mac è spento/in stop alle 21:00, macOS esegue automaticamente il rinnovo appena il Mac si risveglia.
 
