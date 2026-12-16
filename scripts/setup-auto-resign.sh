@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # setup-auto-resign.sh
 # Installa (o rimuove) un LaunchAgent macOS che esegue automaticamente
-# scripts/resign-and-install.sh ogni Lunedì e Giovedì alle 20:00 (2x/settimana)
+# scripts/resign-and-install.sh ogni Lunedì e Giovedì alle 21:00 (2x/settimana)
 # così la firma gratuita da 7 giorni non scade mai.
 #
 # Uso:
@@ -49,7 +49,7 @@ cat > "$PLIST_PATH" <<EOF
             <key>Weekday</key>
             <integer>1</integer>
             <key>Hour</key>
-            <integer>20</integer>
+            <integer>21</integer>
             <key>Minute</key>
             <integer>0</integer>
         </dict>
@@ -57,7 +57,7 @@ cat > "$PLIST_PATH" <<EOF
             <key>Weekday</key>
             <integer>4</integer>
             <key>Hour</key>
-            <integer>20</integer>
+            <integer>21</integer>
             <key>Minute</key>
             <integer>0</integer>
         </dict>
@@ -79,6 +79,6 @@ launchctl bootout "gui/$(id -u)" "$PLIST_PATH" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
 
 echo "Auto-rinnovo attivato!"
-echo "  Schedule : ogni Lunedì e Giovedì alle 20:00 (e al risveglio del Mac se saltato)"
+echo "  Schedule : ogni Lunedì e Giovedì alle 21:00 (e al risveglio del Mac se saltato)"
 echo "  Log      : ${LOG_PATH}"
 echo "  Rimozione: ./scripts/setup-auto-resign.sh --uninstall"
