@@ -394,16 +394,38 @@ struct AppointmentListView: View {
     }
 }
 
-// MARK: - Appointment Hashable conformance for navigationDestination(item:)
+// MARK: - Appointment Hashable conformance for navigationDestination(item:) & accurate SwiftUI diffing
 extension Appointment: Hashable {
     static func == (lhs: Appointment, rhs: Appointment) -> Bool {
-        lhs.id == rhs.id && lhs.date == rhs.date && lhs.startTime == rhs.startTime && lhs.status == rhs.status
+        lhs.id == rhs.id &&
+        lhs.date == rhs.date &&
+        lhs.startTime == rhs.startTime &&
+        lhs.endTime == rhs.endTime &&
+        lhs.clientId == rhs.clientId &&
+        lhs.salonId == rhs.salonId &&
+        lhs.staffMemberId == rhs.staffMemberId &&
+        lhs.totalPrice == rhs.totalPrice &&
+        lhs.discountAmount == rhs.discountAmount &&
+        lhs.finalPrice == rhs.finalPrice &&
+        lhs.notes == rhs.notes &&
+        lhs.status == rhs.status &&
+        lhs.paymentMethod == rhs.paymentMethod &&
+        lhs.promotionId == rhs.promotionId &&
+        lhs.services?.map(\.id) == rhs.services?.map(\.id) &&
+        lhs.services?.map(\.price) == rhs.services?.map(\.price) &&
+        lhs.products?.count == rhs.products?.count &&
+        lhs.productsTotal == rhs.productsTotal
     }
     
     func hash(into hasher: inout Hasher) {
         hasher.combine(id)
         hasher.combine(date)
         hasher.combine(startTime)
+        hasher.combine(endTime)
+        hasher.combine(status)
+        hasher.combine(totalPrice)
+        hasher.combine(finalPrice)
+        hasher.combine(services?.map(\.id))
     }
 }
 

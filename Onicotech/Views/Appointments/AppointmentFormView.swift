@@ -11,6 +11,7 @@ struct AppointmentFormView: View {
     var preselectedClientId: UUID? = nil
     var preselectedDate: Date? = nil
     var preselectedTime: Date? = nil
+    var onSaved: ((Appointment) -> Void)? = nil
     
     @State private var date = Date()
     @State private var startTime = Date()
@@ -33,6 +34,8 @@ struct AppointmentFormView: View {
     @State private var showPrefillBanner = false
     @State private var formLoadErrorMessage: String? = nil
     @State private var showFormLoadError = false
+    @State private var saveErrorMessage: String? = nil
+    @State private var showSaveError = false
     
     private struct PrefillSnapshot {
         let serviceIds: Set<UUID>
@@ -54,13 +57,15 @@ struct AppointmentFormView: View {
         appointment: Appointment? = nil,
         preselectedClientId: UUID? = nil,
         preselectedDate: Date? = nil,
-        preselectedTime: Date? = nil
+        preselectedTime: Date? = nil,
+        onSaved: ((Appointment) -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.appointment = appointment
         self.preselectedClientId = preselectedClientId
         self.preselectedDate = preselectedDate
         self.preselectedTime = preselectedTime
+        self.onSaved = onSaved
         
         let initialDate: Date
         let initialTime: Date
@@ -103,8 +108,15 @@ struct AppointmentFormView: View {
         return f
     }()
     
+    private var displayedServices: [Service] {
+        services.filter { $0.active || ($0.id != nil && selectedServiceIds.contains($0.id!)) }
+    }
+    
+    private var reservedProductsTotal: Int {
+        appointment?.productsTotal ?? 0
+    }
+    
     var body: some View {
-        @Bindable var viewModel = viewModel
         NavigationStack {
             Group {
                 if isLoadingData {
@@ -365,7 +377,7 @@ struct AppointmentFormView: View {
                                 Text("Nessun servizio disponibile")
                                     .foregroundStyle(.secondary)
                             } else {
-                                ForEach(services.filter { $0.active }) { service in
+                                ForEach(displayedServices) { service in
                                     Button {
                                         if let id = service.id {
                                             if selectedServiceIds.contains(id) {
@@ -396,9 +408,10 @@ struct AppointmentFormView: View {
                                 }
                                 
                                 if !selectedServiceIds.isEmpty {
-                                    let total = services
+                                    let servicesTotal = services
                                         .filter { $0.id != nil && selectedServiceIds.contains($0.id!) }
                                         .reduce(0) { $0 + $1.price }
+                                    let total = servicesTotal + reservedProductsTotal
                                     let totalDuration = services
                                         .filter { $0.id != nil && selectedServiceIds.contains($0.id!) }
                                         .reduce(0) { $0 + $1.duration }
@@ -409,7 +422,7 @@ struct AppointmentFormView: View {
                                     
                                     VStack(spacing: 4) {
                                         HStack {
-                                            Text("Subtotale:")
+                                            Text(reservedProductsTotal > 0 ? "Subtotale (Servizi + Prodotti):" : "Subtotale:")
                                                 .foregroundStyle(.secondary)
                                             Spacer()
                                             Text(CurrencyFormatting.euros(fromCents: total))
@@ -507,10 +520,10 @@ struct AppointmentFormView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .alert("Errore", isPresented: $viewModel.showError) {
-                Button("OK") { }
+            .alert("Errore", isPresented: $showSaveError) {
+                Button("OK", role: .cancel) { }
             } message: {
-                Text(viewModel.errorMessage ?? "Si è verificato un errore sconosciuto")
+                Text(saveErrorMessage ?? "Si è verificato un errore durante il salvataggio.")
             }
             .alert("Errore Caricamento", isPresented: $showFormLoadError) {
                 Button("Riprova") {
@@ -557,7 +570,7 @@ struct AppointmentFormView: View {
             async let fetchPromotions = APIClient.shared.getActivePromotions()
             clients = try await fetchClients
             services = try await fetchServices
-            promotions = try await fetchPromotions
+            promotions = (try? await fetchPromotions) ?? []
         } catch {
             formLoadErrorMessage = error.localizedDescription
             showFormLoadError = true
@@ -573,9 +586,24 @@ struct AppointmentFormView: View {
             selectedClientId = appointment.clientId
             selectedSalonId = appointment.salonId
             selectedStaffMemberId = appointment.staffMemberId ?? appointment.staffMember?.id
-            if let svcIds = appointment.services?.compactMap(\.id) {
-                selectedServiceIds = Set(svcIds)
+            
+            // Merge any services attached to this appointment that are missing from the fetched catalog
+            if let existingServices = appointment.services {
+                for existingSvc in existingServices where existingSvc.id != nil {
+                    if !services.contains(where: { $0.id == existingSvc.id }) {
+                        services.append(existingSvc)
+                    }
+                }
             }
+            let svcIds = appointment.services?.compactMap(\.id) ?? appointment.serviceIds ?? []
+            selectedServiceIds = Set(svcIds)
+            
+            // Ensure an existing (possibly expired) promotion stays visible in the picker
+            if let existingPromo = appointment.promotion,
+               !promotions.contains(where: { $0.id == existingPromo.id }) {
+                promotions.insert(existingPromo, at: 0)
+            }
+            
             notes = appointment.notes ?? ""
             status = appointment.status ?? .scheduled
             selectedPromotionId = appointment.promotionId
@@ -763,7 +791,12 @@ struct AppointmentFormView: View {
                 promotionId: selectedPromotionId,
                 status: status
             )
-            success = await viewModel.updateAppointment(id: id, request: request)
+            if let updated = await viewModel.updateAppointmentReturning(id: id, request: request) {
+                onSaved?(updated)
+                success = true
+            } else {
+                success = false
+            }
         } else {
             let request = CreateAppointmentRequest(
                 date: dateStr,
@@ -782,6 +815,11 @@ struct AppointmentFormView: View {
         if success {
             Haptics.play(.success)
             dismiss()
+        } else {
+            saveErrorMessage = viewModel.errorMessage ?? "Impossibile salvare le modifiche all'appuntamento."
+            viewModel.showError = false
+            showSaveError = true
+            Haptics.play(.error)
         }
     }
     

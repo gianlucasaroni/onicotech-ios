@@ -232,24 +232,33 @@ class AppointmentViewModel {
     }
     
     func updateAppointment(id: UUID, request: UpdateAppointmentRequest) async -> Bool {
+        await updateAppointmentReturning(id: id, request: request) != nil
+    }
+    
+    func updateAppointmentReturning(id: UUID, request: UpdateAppointmentRequest) async -> Appointment? {
         do {
             let updated = try await api.updateAppointment(id: id, request)
+            var resolved = updated
             if let index = appointments.firstIndex(where: { $0.id == id }) {
-                var updatedWithClient = updated
-                updatedWithClient.client = appointments[index].client // Preserve client info
-                if updatedWithClient.salon == nil {
-                    updatedWithClient.salon = appointments[index].salon
+                if resolved.client == nil && resolved.clientId == appointments[index].clientId {
+                    resolved.client = appointments[index].client
                 }
-                appointments[index] = updatedWithClient
-                
-                // Sync
-                CalendarManager.shared.syncAppointment(updatedWithClient)
+                if resolved.salon == nil && resolved.salonId == appointments[index].salonId {
+                    resolved.salon = appointments[index].salon
+                }
+                appointments[index] = resolved
+                appointments.sort {
+                    if $0.date != $1.date { return $0.date < $1.date }
+                    return $0.startTime < $1.startTime
+                }
             }
-            return true
+            updateWidgetSchedule(with: appointments)
+            CalendarManager.shared.syncAppointment(resolved)
+            return resolved
         } catch {
             errorMessage = error.localizedDescription
             showError = true
-            return false
+            return nil
         }
     }
     

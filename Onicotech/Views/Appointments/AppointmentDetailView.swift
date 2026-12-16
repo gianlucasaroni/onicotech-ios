@@ -458,7 +458,9 @@ struct AppointmentDetailView: View {
                 await loadStaffIfNeeded()
             }
         }) {
-            AppointmentFormView(viewModel: viewModel, appointment: appointment)
+            AppointmentFormView(viewModel: viewModel, appointment: appointment) { updated in
+                detailedAppointment = updated
+            }
         }
         .sheet(isPresented: $showingCheckoutSheet) {
             AppointmentCheckoutSheet(appointment: appointment, viewModel: viewModel) { updated in
